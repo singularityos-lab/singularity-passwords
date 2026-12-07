@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 using Singularity.Widgets;
 
 namespace Singularity.Apps.Passwords {
@@ -1168,7 +1168,7 @@ namespace Singularity.Apps.Passwords {
                 yield file.replace_contents_async (text.data, null, false, FileCreateFlags.PRIVATE | FileCreateFlags.REPLACE_DESTINATION, null, null);
                 toast (ngettext ("%d password exported", "%d passwords exported", recs.size).printf (recs.size));
             } catch (Error e) {
-                if (!(e is Gtk.DialogError.DISMISSED)) app.error (this, _("Could Not Export"), e.message);
+                if (!(e is Sit.DialogError.DISMISSED)) app.error (this, _("Could Not Export"), e.message);
             }
         }
     }
