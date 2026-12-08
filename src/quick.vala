@@ -100,7 +100,7 @@ namespace Singularity.Apps.Passwords {
         private void copy_password () {
             var app = (PasswordsApp) application;
             app.copy_secret (get_clipboard (), password);
-            status.label = _("Copied. It will be cleared from the clipboard in %u seconds.").printf (PasswordsApp.CLEAR_SECONDS);
+            status.label = _("Copied. Clipboard clears in %u seconds.").printf (PasswordsApp.CLEAR_SECONDS);
             status.visible = true;
         }
     }
