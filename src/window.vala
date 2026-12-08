@@ -73,7 +73,7 @@ namespace Singularity.Apps.Passwords {
             locked_page = new WelcomePage ();
             locked_page.app_icon_name = "dev.sinty.passwords";
             locked_page.title = _("Passwords");
-            locked_page.subtitle = _("Your passwords are kept in the Singularity keyring, encrypted with your login password.");
+            locked_page.subtitle = _("Stored in the Singularity keyring, encrypted with your login password.");
             locked_page.add_action ("changes-prevent", _("Unlock"), _("Show the passwords in this keyring"), () => toggle_lock.begin ());
             locked_page.add_action ("text-csv", _("Import Passwords"), _("From a CSV file exported by a browser or a password manager"), () => import_csv ());
             stack.add_named (locked_page, "locked");
@@ -91,13 +91,13 @@ namespace Singularity.Apps.Passwords {
             none_page.is_section = true;
             none_page.app_icon_name = "dev.sinty.passwords";
             none_page.title = _("Nothing Here Yet");
-            none_page.subtitle = _("There is nothing in this category yet.");
+            none_page.subtitle = _("Empty category.");
             none_page.add_action ("dialog-password", _("Add a Password"), _("Save a login with a strong generated password"), () => edit_dialog (null));
             none_page.add_action ("text-csv", _("Import Passwords"), _("From a CSV file exported by a browser or a password manager"), () => import_csv ());
             start_page = new WelcomePage ();
             start_page.app_icon_name = "dev.sinty.passwords";
             start_page.title = _("Passwords");
-            start_page.subtitle = _("Keep your logins in the Singularity keyring, encrypted and always at hand.");
+            start_page.subtitle = _("Logins stored encrypted in the Singularity keyring.");
             start_page.add_action ("dialog-password", _("Add a Password"), _("Save a login with a strong generated password"), () => edit_dialog (null));
             start_page.add_action ("text-csv", _("Import Passwords"), _("From a CSV file exported by a browser or a password manager"), () => import_csv ());
 
@@ -368,10 +368,10 @@ namespace Singularity.Apps.Passwords {
             lock_bubble.icon_name = locked ? "changes-allow-symbolic" : "changes-prevent-symbolic";
             lock_bubble.tooltip_text = locked ? _("Unlock (Ctrl+L)") : _("Lock (Ctrl+L)");
             if (current == null) {
-                locked_page.subtitle = _("There is no keyring yet. Create one to keep your passwords.");
+                locked_page.subtitle = _("No keyring. Create one to store passwords.");
                 stack.visible_child_name = "locked";
             } else if (locked) {
-                locked_page.subtitle = _("\"%s\" is locked. Unlock it with your password to see what it keeps.").printf (current.label);
+                locked_page.subtitle = _("\"%s\" is locked.").printf (current.label);
                 stack.visible_child_name = "locked";
                 close_panel ();
             } else {
@@ -775,7 +775,7 @@ namespace Singularity.Apps.Passwords {
                 });
                 return Source.REMOVE;
             });
-            toast (_("Password copied. It will be cleared from the clipboard in 30 seconds."));
+            toast (_("Password copied. Clipboard clears in 30 seconds."));
         }
 
         private void toast (string text) {
@@ -790,7 +790,7 @@ namespace Singularity.Apps.Passwords {
             try {
                 copy_text (yield store.secret (e), true);
             } catch (Error err) {
-                app.error (this, _("Could Not Read the Password"), err.message);
+                app.error (this, _("Can't Read the Password"), err.message);
             }
         }
 
@@ -817,7 +817,7 @@ namespace Singularity.Apps.Passwords {
             menu.add_separator ();
             menu.add_item (_("Delete Keyring"), "user-trash-symbolic", () => {
                 var dlg = new ConfirmDialog (app, _("Delete \"%s\"?").printf (coll.label), "user-trash-symbolic",
-                    _("Every password in this keyring will be deleted for good. Apps that keep their passwords here will ask for them again."),
+                    _("Permanently deletes every password in this keyring. Apps that store passwords here will ask again."),
                     _("Delete"), ConfirmDialog.ActionStyle.DESTRUCTIVE);
                 dlg.transient_for = this;
                 dlg.response.connect ((r) => {
@@ -863,7 +863,7 @@ namespace Singularity.Apps.Passwords {
                     try {
                         current = store.create_collection.end (res);
                     } catch (Error e) {
-                        app.error (this, _("Could Not Create the Keyring"), e.message);
+                        app.error (this, _("Can't Create the Keyring"), e.message);
                     }
                     reload.begin ();
                 });
@@ -875,7 +875,7 @@ namespace Singularity.Apps.Passwords {
 
         private void confirm_delete (SecretEntry e) {
             var dlg = new ConfirmDialog (app, _("Delete \"%s\"?").printf (e.title), "user-trash-symbolic",
-                _("The password will be deleted for good."), _("Delete"), ConfirmDialog.ActionStyle.DESTRUCTIVE);
+                _("Permanently deletes the password."), _("Delete"), ConfirmDialog.ActionStyle.DESTRUCTIVE);
             dlg.transient_for = this;
             dlg.response.connect ((r) => {
                 if (r != ConfirmDialog.Response.PRIMARY) return;
@@ -1137,7 +1137,7 @@ namespace Singularity.Apps.Passwords {
 
         private async void export_csv () {
             var dlg = new ConfirmDialog (app, _("Export Passwords?"), "dialog-warning-symbolic",
-                _("The file will contain your passwords as plain text. Anyone who opens it can read them."),
+                _("The file stores passwords as plain text, readable by anyone who opens it."),
                 _("Export"), ConfirmDialog.ActionStyle.DESTRUCTIVE);
             dlg.transient_for = this;
             bool go = false;
