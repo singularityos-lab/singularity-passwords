@@ -171,20 +171,20 @@ namespace Singularity.Apps.Passwords {
 
             var keys = new EventControllerKey ();
             keys.key_pressed.connect ((keyval, code, state) => {
-                bool ctrl = (state & Gdk.ModifierType.CONTROL_MASK) != 0;
-                if (ctrl && keyval == Gdk.Key.f) {
+                bool ctrl = (state & Sit.ModifierType.CONTROL_MASK) != 0;
+                if (ctrl && keyval == Sit.Key.f) {
                     search.grab_focus_entry ();
                     return true;
                 }
-                if (ctrl && keyval == Gdk.Key.n && current != null && !current.locked) {
+                if (ctrl && keyval == Sit.Key.n && current != null && !current.locked) {
                     edit_dialog (null);
                     return true;
                 }
-                if (ctrl && keyval == Gdk.Key.l) {
+                if (ctrl && keyval == Sit.Key.l) {
                     toggle_lock.begin ();
                     return true;
                 }
-                if (keyval == Gdk.Key.Escape && panel_revealer.reveal_child) {
+                if (keyval == Sit.Key.Escape && panel_revealer.reveal_child) {
                     close_panel ();
                     return true;
                 }
@@ -442,7 +442,7 @@ namespace Singularity.Apps.Passwords {
                     reload_items.begin ();
                 });
                 var right = new GestureClick ();
-                right.button = Gdk.BUTTON_SECONDARY;
+                right.button = Sit.BUTTON_SECONDARY;
                 right.pressed.connect ((n, x, y) => keyring_menu (coll, row));
                 row.add_controller (right);
                 sidebar_box.append (row);
@@ -1071,7 +1071,7 @@ namespace Singularity.Apps.Passwords {
             var menu = new ContextMenu (stack);
             Graphene.Rect b;
             if (more_bubble.compute_bounds (stack, out b)) {
-                var r = Gdk.Rectangle ();
+                var r = Sit.Rectangle ();
                 r.x = (int) b.origin.x;
                 r.y = (int) b.origin.y;
                 r.width = (int) b.size.width;

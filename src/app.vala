@@ -36,14 +36,14 @@ namespace Singularity.Apps.Passwords {
             return -1;
         }
 
-        public static Gdk.ContentProvider secret_content (string text) {
-            return new Gdk.ContentProvider.union ({
-                new Gdk.ContentProvider.for_value (text),
-                new Gdk.ContentProvider.for_bytes ("x-kde-passwordManagerHint", new Bytes ("secret".data))
+        public static Sit.ContentProvider secret_content (string text) {
+            return new Sit.ContentProvider.union ({
+                new Sit.ContentProvider.for_value (text),
+                new Sit.ContentProvider.for_bytes ("x-kde-passwordManagerHint", new Bytes ("secret".data))
             });
         }
 
-        public void copy_secret (Gdk.Clipboard clipboard, string text) {
+        public void copy_secret (Sit.Clipboard clipboard, string text) {
             var provider = secret_content (text);
             clipboard.set_content (provider);
             hold ();
@@ -59,7 +59,7 @@ namespace Singularity.Apps.Passwords {
             PasswordsIntents.install (this);
             var provider = new CssProvider ();
             provider.load_from_string (CSS);
-            StyleContext.add_provider_for_display (Gdk.Display.get_default (), provider, STYLE_PROVIDER_PRIORITY_USER + 1);
+            StyleContext.add_provider_for_display (Sit.Display.get_default (), provider, STYLE_PROVIDER_PRIORITY_USER + 1);
             var menu = new GLib.Menu ();
             var file_menu = new GLib.Menu ();
             var f1 = new GLib.Menu ();
@@ -286,7 +286,7 @@ namespace Singularity.Apps.Passwords {
         string locale_dir = "/usr/share/locale";
         try {
             string exe = FileUtils.read_link ("/proc/self/exe");
-            locale_dir = Path.build_filename (Path.get_dirname (Path.get_dirname (exe)), "share", "locale");
+            locale_dir = GLib.Path.build_filename (GLib.Path.get_dirname (GLib.Path.get_dirname (exe)), "share", "locale");
         } catch (Error e) {
         }
         Intl.bindtextdomain ("singularity-passwords", locale_dir);
