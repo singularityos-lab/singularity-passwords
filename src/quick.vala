@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 using Singularity.Widgets;
 
 namespace Singularity.Apps.Passwords {
@@ -12,7 +12,7 @@ namespace Singularity.Apps.Passwords {
         private ToggleButton reveal;
         private Button copy;
 
-        public GenerateDialog (Gtk.Application app) {
+        public GenerateDialog (Sit.Application app) {
             base (app, false);
             set_title (_("New Password"));
             set_default_size (440, 0);

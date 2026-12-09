@@ -14,7 +14,7 @@ math_dep = meson.get_compiler('c').find_library('m')
 
 core = files('src/secret.vala', 'src/tools.vala')
 
-gtk_dep = dependency('gtk4')
+gtk_dep = dependency('sit-1')
 libsingularity_dep = dependency('singularity-1.0',
   fallback: ['libsingularity', 'libsingularity_dep']
 )

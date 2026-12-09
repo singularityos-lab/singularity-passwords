@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 
 namespace Singularity.Apps.Passwords {
 
@@ -176,17 +176,17 @@ namespace Singularity.Apps.Passwords {
         public async void restore_model (Variant model) throws Error {
         }
 
-        public string window_kind (Gtk.Window w) {
+        public string window_kind (Sit.Window w) {
             return (w is PasswordsWindow) ? "passwords" : "";
         }
 
-        public Variant save_window (Gtk.Window w) {
+        public Variant save_window (Sit.Window w) {
             return ((PasswordsWindow) w).save_migration ();
         }
 
-        public async Gtk.Window? rebuild_window (string kind, Variant data) throws Error {
+        public async Sit.Window? rebuild_window (string kind, Variant data) throws Error {
             if (kind != "passwords") return null;
-            Gtk.Window? old = null;
+            Sit.Window? old = null;
             foreach (var win in get_windows ()) {
                 if (win is PasswordsWindow) old = win;
             }
@@ -196,7 +196,7 @@ namespace Singularity.Apps.Passwords {
             return w;
         }
 
-        public void error (Gtk.Window parent, string title, string message) {
+        public void error (Sit.Window parent, string title, string message) {
             var dlg = new Singularity.Widgets.ConfirmDialog.message (this, title, "dialog-error-symbolic", message);
             dlg.transient_for = parent;
             dlg.present ();
