@@ -968,10 +968,7 @@ struct PasswordsWindow {
         fibers.Start(fn() void capture(window, $target, fresh, $name, $kept, $password, $keyring) {
             const store = window.store() else { return }
             if fresh {
-                const chosen = match password {
-                    Some(known): text.Copy(known)
-                    None: ""
-                }
+                const chosen = TextOf(password)
                 match store.Create(keyring, name, kept, chosen) {
                     Ok(_): {}
                     Err(problem): window.showProblem(Tr("Could Not Save"), problem)

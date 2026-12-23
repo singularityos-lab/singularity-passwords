@@ -327,14 +327,19 @@ fn ImportCsv(source String) Result<col.Vec<CsvRecord>, SecretError> {
     .Ok(records)
 }
 
+/// Returns the text of an optional value, empty without one.
+fn TextOf(value Option<String>) String {
+    match value {
+        Some(known): text.Copy(known)
+        None: ""
+    }
+}
+
 /// Reduces a web address to its scheme, host and unusual port; anything else stays as it is.
 fn WebOrigin(address String) String {
     const found = gio.ParseUri(gio.StrStrip(address)) else { return text.Copy(address) }
     if found.Scheme != "https" && found.Scheme != "http" return text.Copy(address)
-    const named = match found.Host {
-        Some(host): text.Copy(host)
-        None: ""
-    }
+    const named = TextOf(found.Host)
     if named == "" return text.Copy(address)
     const host = gio.Utf8Strdown(if text.Contains(named, ":") { "[" + named + "]" } else { named + "" })
     const usual = found.Port < 0 || (found.Scheme == "https" && found.Port == 443) || (found.Scheme == "http" && found.Port == 80)
