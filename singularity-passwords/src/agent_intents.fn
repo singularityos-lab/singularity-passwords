@@ -1,0 +1,356 @@
+package main
+
+import std.json as tree
+import sinty
+import sinty.collections as col
+import sinty.fibers
+import sinty.json as json
+import sit.gio as gio
+import std.format
+import std.text
+import texts
+
+struct intentProblem {
+    failure sinty.IntentFailure
+    message String
+}
+
+fn problemOf(failure sinty.IntentFailure, message String) intentProblem {
+    intentProblem { failure = failure message = text.Copy(message) }
+}
+
+fn storeProblem(problem SecretError) intentProblem { problemOf(.Failed, problem.Message) }
+
+@threadlocal
+var intentStore Option<Store> = .None
+
+fn connectIntents() Result<Store, intentProblem> {
+    const known = intentStore.Edit(fn(&held Option<Store>) Option<Store> {
+        match held {
+            Some(store): .Some(store.Clone())
+            None: .None
+        }
+    })
+    match known {
+        Some(store): { return .Ok(store) }
+        None: {}
+    }
+    const store = ConnectStore() else problem { return .Err(storeProblem(problem)) }
+    intentStore.Edit(fn(&held Option<Store>) void capture(store) { held = .Some(store.Clone()) })
+    .Ok(store)
+}
+
+/// The keyring as an intent sees it when it starts.
+struct intentView {
+    store Store
+    keyrings col.Vec<KeyringInfo>
+
+    fn everything(self) Result<col.Vec<SecretEntry>, intentProblem> {
+        var all = col.NewVec<SecretEntry>()
+        var at = 0
+        while at < self.keyrings.Len() {
+            const items = self.store.Items(col.At<KeyringInfo>(self.keyrings, at)) else problem { return .Err(storeProblem(problem)) }
+            items.Each(fn(index i32, entry SecretEntry) void capture(&all) {
+                discard index
+                all.Push(entry.Clone())
+            })
+            at += 1
+        }
+        .Ok(all)
+    }
+
+    fn keyringLabel(self, path String) String {
+        var label Option<String> = .None
+        self.keyrings.Each(fn(index i32, keyring KeyringInfo) void capture(path, &label) {
+            discard index
+            if label.IsNone() && text.Equal(keyring.Path, path) { label = .Some(text.Copy(keyring.Label)) }
+        })
+        const found = label else { gio.PathBasename(path) }
+        found
+    }
+
+    fn find(self, id String) Result<SecretEntry, intentProblem> {
+        if id == "" return .Err(problemOf(.InvalidArgument, "give the id from passwords_search"))
+        const all = self.everything() else problem { return .Err($problem) }
+        var found Option<SecretEntry> = .None
+        all.Each(fn(index i32, entry SecretEntry) void capture(id, &found) {
+            discard index
+            if found.IsNone() && text.Equal(entry.Path, id) { found = .Some(entry.Clone()) }
+        })
+        const entry = found else {
+            return .Err(problemOf(.NotFound, "no saved password " + id + ", or its keyring is locked"))
+        }
+        .Ok(entry)
+    }
+
+    fn writeEntry(self, &out json.Writer, entry SecretEntry) void {
+        out.BeginObject()
+        writeText(&out, "id", entry.Path)
+        writeText(&out, "title", entry.Title())
+        const site = entry.Site()
+        const user = entry.Username()
+        if site != "" { writeText(&out, "site", site) }
+        if user != "" { writeText(&out, "username", user) }
+        writeText(&out, "keyring", self.keyringLabel(entry.Collection))
+        if entry.Modified > 0 { writeText(&out, "modified", isoDate(entry.Modified)) }
+        out.EndObject()
+    }
+
+    fn writeEntries(self, &out json.Writer, entries col.Vec<SecretEntry>) void {
+        var at = 0
+        while at < entries.Len() {
+            self.writeEntry(&out, col.At<SecretEntry>(entries, at))
+            at += 1
+        }
+    }
+}
+
+fn openView() Result<intentView, intentProblem> {
+    const store = connectIntents() else problem { return .Err($problem) }
+    const keyrings = store.Collections() else problem { return .Err(storeProblem(problem)) }
+    .Ok(intentView { store = store keyrings = keyrings })
+}
+
+fn isoDate(seconds u64) String {
+    const signed = i64.From(seconds) else { 0 }
+    const moment = gio.NewDateTimeFromUnixLocal(signed) else { return "" }
+    const written = moment.FormatIso8601() else { return "" }
+    written
+}
+
+fn writeText(&out json.Writer, name String, value String) void {
+    out.SetMemberName(name)
+    out.AddStringValue(value)
+}
+
+fn writeInt(&out json.Writer, name String, value i32) void {
+    out.SetMemberName(name)
+    out.AddIntValue(i64.From(value))
+}
+
+fn writeClipboard(&out json.Writer, value String) void {
+    out.SetMemberName("private")
+    out.BeginObject()
+    out.SetMemberName("clipboard")
+    out.BeginObject()
+    writeText(&out, "text", value)
+    out.SetMemberName("sensitive")
+    out.AddBooleanValue(true)
+    out.SetMemberName("clear_after")
+    out.AddIntValue(i64.From(ClearSeconds()))
+    out.EndObject()
+    out.EndObject()
+}
+
+fn argument(&arguments tree.Object, key String) String { gio.StrStrip(sinty.AgentText(&arguments, key)) }
+
+fn holds(entry SecretEntry, query String) bool {
+    if query == "" return true
+    text.Contains(gio.Utf8Casefold(entry.Title()), query) || text.Contains(gio.Utf8Casefold(entry.Site()), query) ||
+        text.Contains(gio.Utf8Casefold(entry.Username()), query)
+}
+
+fn answerFind(&arguments tree.Object) Result<String, intentProblem> {
+    const vault = openView() else problem { return .Err($problem) }
+    const query = gio.Utf8Casefold(argument(&arguments, "query"))
+    const all = vault.everything() else problem { return .Err($problem) }
+    var out = json.NewWriter(false)
+    out.BeginObject()
+    out.SetMemberName("passwords")
+    out.BeginArray()
+    var count = 0
+    var at = 0
+    while at < all.Len() {
+        const entry = col.At<SecretEntry>(all, at)
+        at += 1
+        if !entry.IsLogin() && query == "" { continue }
+        if !holds(entry, query) { continue }
+        if count < 50 { vault.writeEntry(&out, entry) }
+        count += 1
+    }
+    out.EndArray()
+    writeInt(&out, "total", count)
+    out.SetMemberName("locked_keyrings")
+    out.BeginArray()
+    vault.keyrings.Each(fn(index i32, keyring KeyringInfo) void capture(&out) {
+        discard index
+        if keyring.Locked { out.AddStringValue(keyring.Label) }
+    })
+    out.EndArray()
+    writeText(&out, "note", "passwords are never shown here; passwords_copy puts one on the clipboard")
+    out.EndObject()
+    .Ok(out.Text())
+}
+
+fn answerCopy(&arguments tree.Object) Result<String, intentProblem> {
+    const vault = openView() else problem { return .Err($problem) }
+    const entry = vault.find(argument(&arguments, "id")) else problem { return .Err($problem) }
+    const named = argument(&arguments, "field") == "username"
+    var value = ""
+    if named {
+        value = entry.Username()
+        if value == "" return .Err(problemOf(.NotFound, entry.Title() + " has no username"))
+    } else {
+        const secret = vault.store.Secret(entry) else problem { return .Err(storeProblem(problem)) }
+        value = secret
+    }
+    var out = json.NewWriter(false)
+    out.BeginObject()
+    writeClipboard(&out, value)
+    writeText(&out, "copied", if named { "username" } else { "password" })
+    writeText(&out, "title", entry.Title())
+    out.SetMemberName("clears_in_seconds")
+    out.AddIntValue(i64.From(ClearSeconds()))
+    out.EndObject()
+    .Ok(out.Text())
+}
+
+fn targetKeyring(keyrings col.Vec<KeyringInfo>) Option<KeyringInfo> {
+    var target Option<KeyringInfo> = .None
+    keyrings.Each(fn(index i32, keyring KeyringInfo) void capture(&target) {
+        if index == 0 || keyring.IsDefault { target = .Some(keyring.Clone()) }
+    })
+    target
+}
+
+fn passwordLength(asked i64) i32 {
+    if asked < 12 return 12
+    if asked > 64 return 64
+    const length = i32.From(asked) else { 20 }
+    length
+}
+
+fn answerAdd(&arguments tree.Object) Result<String, intentProblem> {
+    const title = argument(&arguments, "title")
+    const address = argument(&arguments, "url")
+    if title == "" && address == "" return .Err(problemOf(.InvalidArgument, "give a title or a site"))
+    const user = argument(&arguments, "username")
+    const length = passwordLength(json.TakeInt(&arguments, "length", 20))
+    const symbols = json.TakeBool(&arguments, "symbols", true)
+    const vault = openView() else problem { return .Err($problem) }
+    const target = targetKeyring(vault.keyrings) else { return .Err(problemOf(.NotFound, "there is no keyring")) }
+    if target.Locked {
+        return .Err(problemOf(.PermissionDenied, "the " + target.Label + " keyring is locked; unlock it in Passwords"))
+    }
+    const password = GeneratePassword(length, true, true, symbols)
+    var attributes = col.NewMap<String>()
+    attributes.Set("xdg:schema", PasswordSchema())
+    if address != "" { attributes.Set("url", text.Copy(address)) }
+    if user != "" { attributes.Set("username", $user) }
+    const path = vault.store.Create(target, if title != "" { title } else { address }, attributes, password) else problem {
+        return .Err(storeProblem(problem))
+    }
+    const created = vault.find(path) else problem { return .Err($problem) }
+    var out = json.NewWriter(false)
+    out.BeginObject()
+    writeClipboard(&out, password)
+    out.SetMemberName("saved")
+    vault.writeEntry(&out, created)
+    writeText(&out, "password", "generated, " + format.I32(length) + " characters, copied to the clipboard for " + format.U32(ClearSeconds()) + " seconds")
+    writeText(&out, "undo", "passwords_delete with id " + path)
+    out.EndObject()
+    .Ok(out.Text())
+}
+
+fn answerDelete(&arguments tree.Object) Result<String, intentProblem> {
+    const vault = openView() else problem { return .Err($problem) }
+    const entry = vault.find(argument(&arguments, "id")) else problem { return .Err($problem) }
+    vault.store.Remove(entry) else problem { return .Err(storeProblem(problem)) }
+    const left = vault.everything() else problem { return .Err($problem) }
+    var gone = true
+    left.Each(fn(index i32, other SecretEntry) void capture(entry, &gone) {
+        discard index
+        if text.Equal(other.Path, entry.Path) { gone = false }
+    })
+    if !gone return .Err(problemOf(.Failed, "the password is still saved"))
+    var out = json.NewWriter(false)
+    out.BeginObject()
+    writeText(&out, "deleted", entry.Title())
+    out.EndObject()
+    .Ok(out.Text())
+}
+
+fn answerAudit() Result<String, intentProblem> {
+    const vault = openView() else problem { return .Err($problem) }
+    const all = vault.everything() else problem { return .Err($problem) }
+    var poor = col.NewVec<SecretEntry>()
+    var groups = col.NewMap<col.Vec<SecretEntry>>()
+    var examined = 0
+    var at = 0
+    while at < all.Len() {
+        const entry = col.At<SecretEntry>(all, at)
+        at += 1
+        if !entry.IsLogin() { continue }
+        const secret = vault.store.Secret(entry) else problem { return .Err(storeProblem(problem)) }
+        if secret == "" { continue }
+        examined += 1
+        if StrengthLevel(RatePassword(secret)) < 2 { poor.Push(entry.Clone()) }
+        const digest = gio.ComputeChecksumForString(.Sha256, secret)
+        if !groups.Has(digest) { groups.Set(digest, col.NewVec<SecretEntry>()) }
+        discard groups.Edit(digest, fn(&group col.Vec<SecretEntry>) void capture(entry) { group.Push(entry.Clone()) })
+    }
+    var out = json.NewWriter(false)
+    out.BeginObject()
+    writeInt(&out, "checked", examined)
+    out.SetMemberName("weak")
+    out.BeginArray()
+    vault.writeEntries(&out, poor)
+    out.EndArray()
+    out.SetMemberName("reused")
+    out.BeginArray()
+    groups.Each(fn(digest String, group col.Vec<SecretEntry>) void capture(vault, &out) {
+        discard digest
+        if group.Len() < 2 return
+        out.BeginArray()
+        vault.writeEntries(&out, group)
+        out.EndArray()
+    })
+    out.EndArray()
+    out.EndObject()
+    .Ok(out.Text())
+}
+
+fn serve(host sinty.AppHost, call sinty.AgentCall, work fn(&tree.Object) Result<String, intentProblem>) void {
+    var arguments = sinty.AgentArguments(call)
+    match work(&arguments) {
+        Ok(answer): sinty.ReplyIntent(call, answer)
+        Err(problem): sinty.FailIntent(call, problem.failure, problem.message)
+    }
+    host.Release()
+}
+
+fn addIntent(
+    host sinty.AppHost, name String, description String, schema String, risk sinty.IntentRisk,
+    $work fn(&tree.Object) Result<String, intentProblem>
+) void {
+    const run = sinty.NewCallback<sinty.AgentCall>(fn(call sinty.AgentCall) void capture(host, $work) { serve(host, call, work) })
+    host.AddIntent(name, description, schema, risk, fn(call sinty.AgentCall) void capture(host, $run) {
+        const kept = sinty.KeepAgentCall(call)
+        const answer = run.Clone()
+        host.Hold()
+        fibers.Start(fn() void capture($kept, $answer) { answer.Call(kept) })
+    })
+}
+
+/// Lets the system agent find, copy, create, delete and audit passwords without seeing one.
+fn InstallIntents(host sinty.AppHost) void {
+    addIntent(host, "passwords_search",
+        "Find saved passwords by title, site or username. Only names, sites and usernames come back, never a password.",
+        "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"}}}", .Read, answerFind)
+    addIntent(host, "passwords_copy",
+        "Copy a saved password (or its username) to the clipboard for the person to paste; it clears itself after 30 seconds. The value is never returned.",
+        "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"field\":{\"type\":\"string\",\"enum\":[\"password\",\"username\"]}},\"required\":[\"id\"]}",
+        .Undoable, answerCopy)
+    addIntent(host, "passwords_add",
+        "Save a new login with a freshly generated strong password and copy it to the clipboard. The password is never returned.",
+        "{\"type\":\"object\",\"properties\":{\"title\":{\"type\":\"string\"},\"url\":{\"type\":\"string\"},\"username\":{\"type\":\"string\"},\"length\":{\"type\":\"integer\"},\"symbols\":{\"type\":\"boolean\"}}}",
+        .Undoable, answerAdd)
+    addIntent(host, "passwords_delete", "Delete a saved password. It cannot be brought back.",
+        "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"}},\"required\":[\"id\"]}", .Irreversible, answerDelete)
+    addIntent(host, "passwords_audit",
+        "Which saved logins have weak passwords and which share the same password, without revealing any of them.",
+        "{\"type\":\"object\",\"properties\":{}}", .Read, fn(&arguments tree.Object) Result<String, intentProblem> {
+            discard arguments
+            answerAudit()
+        })
+}

@@ -1,0 +1,292 @@
+package main
+
+import sinty
+import sinty.i18n
+import sit
+import std.bytes
+import texts
+
+fn appId() String { "dev.sinty.passwords" }
+
+fn emptyData() sinty.Variant {
+    var data = sinty.NewVariantBuilder("a{sv}")
+    data.End()
+}
+
+/// The Passwords application.
+struct PasswordsApp implements sinty.AppState<PasswordsApp> {
+    host sinty.AppHost
+    generatePending bool
+
+    fn Startup(&self, host sinty.AppHost) void {
+        InstallIntents(host)
+        sinty.LoadCss(passwordsCss())
+        host.Application.SetMenubar(passwordsMenu())
+        discard host.AddCommand("settings", fn() void { discard sinty.OpenAppSettings(appId()) })
+        discard host.AddCommand("generate-password", fn() void capture(host) { OpenGenerateDialog(host) })
+        host.Application.SetAccels("app.quit", ["<Control>q"])
+        host.Application.SetAccels("app.settings", ["<Control>comma"])
+        host.Application.SetAccels("win.new", ["<Control>n"])
+        host.Application.SetAccels("win.find", ["<Control>f"])
+        host.Application.SetAccels("win.lock", ["<Control>l"])
+        host.Application.SetAccels("win.unlock", ["<Control>l"])
+        host.Application.SetAccels("win.close", ["<Control>w"])
+        host.Application.SetAccels("win.sidebar", ["F9"])
+    }
+
+    fn CommandLine(&self, arguments texts.List, directory String) Option<sinty.StartupRequest> {
+        if arguments.Contains("--generate-password") { self.generatePending = true }
+        sinty.CommandLineRequest(arguments, directory)
+    }
+
+    fn BuildPlan(&self, $request sinty.StartupRequest) sinty.StartupPlan<PasswordsApp> {
+        if sinty.IsServiceRequest(request) return sinty.ServicePlan<PasswordsApp>("passwords-1")
+        sinty.SingleTaskPlan<PasswordsApp>("passwords-1", "window", .Shell, fn(&app PasswordsApp, context sinty.StartupContext) Result<void, sinty.StartupError> {
+            app.show()
+            context.SetWindow(app.host.Application.Native.GetActiveWindow())
+            .Ok
+        })
+    }
+
+    fn HandleRequest(&self, $request sinty.StartupRequest) void {
+        discard request
+        self.show()
+    }
+
+    fn show(&self) void {
+        if self.generatePending {
+            self.generatePending = false
+            OpenGenerateDialog(self.host)
+            return
+        }
+        ShowWindow(self.host)
+    }
+
+    fn HasSearch(self) bool { true }
+
+    fn Search(&self, call sinty.SearchCall) void { AnswerSearch(self.host, call) }
+
+    fn SaveModel(&self) sinty.Variant { emptyData() }
+
+    fn RestoreModel(&self, model sinty.Variant) Result<void, sinty.MigrationError> {
+        discard model
+        .Ok
+    }
+
+    fn WindowKind(&self, window sit.Window) String {
+        if FindPasswordsWindow(window).IsSome() return "passwords"
+        ""
+    }
+
+    fn SaveWindow(&self, window sit.Window) sinty.Variant {
+        const found = FindPasswordsWindow(window) else { return emptyData() }
+        found.SaveMigration()
+    }
+
+    fn RebuildWindow(&self, kind String, data sinty.Variant) Option<sit.Window> {
+        if kind != "passwords" return .None
+        match currentWindow(self.host) {
+            Some(old): { old.window.Window.Destroy() }
+            None: {}
+        }
+        const window = NewPasswordsWindow(self.host)
+        window.RestoreMigration(data)
+        .Some(window.window.Window)
+    }
+}
+
+fn currentWindow(host sinty.AppHost) Option<PasswordsWindow> {
+    var last Option<PasswordsWindow> = .None
+    const windows = sinty.ApplicationWindows(host.Application.Native)
+    windows.Each(fn(index i32, window sit.Window) void capture(&last) {
+        discard index
+        const found = FindPasswordsWindow(window)
+        if found.IsSome() { last = found }
+    })
+    last
+}
+
+/// Shows the main window, creating it when there is none.
+fn ShowWindow(host sinty.AppHost) void {
+    const window = currentWindow(host) else { NewPasswordsWindow(host) }
+    window.window.Present()
+}
+
+/// Wraps a secret so that clipboard managers do not keep it.
+fn SecretContent(secret String) sit.ContentProvider {
+    sit.NewContentProviderUnion([
+        sit.NewContentProviderForValue(sit.ContentValueOfString(secret)),
+        sit.NewContentProviderForBytes("x-kde-passwordManagerHint", bytes.FromText("secret"))
+    ])
+}
+
+/// Copies a secret and takes it off the clipboard after a while, unless something else was copied.
+fn CopySecret(host sinty.AppHost, clipboard sit.Clipboard, secret String) void {
+    const provider = SecretContent(secret)
+    discard clipboard.SetContent(provider)
+    host.Hold()
+    discard sit.AddTimeoutSeconds(sit.PriorityDefault(), ClearSeconds(), fn() bool capture(host, clipboard, provider) {
+        match clipboard.GetContent() {
+            Some(current): {
+                if current.Id == provider.Id { discard clipboard.UnsetContent() }
+            }
+            None: {}
+        }
+        host.Release()
+        false
+    })
+}
+
+/// Tells about a failure over a window.
+fn ShowProblem(parent sit.IsWindow, title String, message String) void {
+    sinty.NewMessageDialog(parent, title, "dialog-error-symbolic", message, "").Present()
+}
+
+fn passwordsMenu() sit.Menu {
+    const menu = sit.NewMenu()
+    const files = sit.NewMenu()
+    files.AppendSection(.None, sinty.MenuOf([
+        sinty.NewMenuLine(Tr("New Password…"), "win.new"),
+        sinty.NewMenuLine(Tr("New Keyring…"), "win.new-keyring")
+    ]))
+    files.AppendSection(.None, sinty.MenuOf([
+        sinty.NewMenuLine(Tr("Import from CSV…"), "win.import"),
+        sinty.NewMenuLine(Tr("Export to CSV…"), "win.export")
+    ]))
+    files.AppendSection(.None, sinty.MenuOf([
+        sinty.NewMenuLine(Tr("Lock Keyring"), "win.lock"),
+        sinty.NewMenuLine(Tr("Unlock Keyring"), "win.unlock")
+    ]))
+    files.AppendSection(.None, sinty.MenuOf([
+        sinty.NewMenuLine(Tr("Close Window"), "win.close"),
+        sinty.NewMenuLine(Tr("Quit"), "app.quit")
+    ]))
+    menu.AppendSubmenu(.Some(Tr("File")), files)
+    const editing = sit.NewMenu()
+    editing.AppendSection(.None, sinty.MenuOf([
+        sinty.NewMenuLine(Tr("Copy Username"), "win.copy-username"),
+        sinty.NewMenuLine(Tr("Copy Password"), "win.copy-password")
+    ]))
+    editing.AppendSection(.None, sinty.MenuOf([
+        sinty.NewMenuLine(Tr("Edit Password…"), "win.edit"),
+        sinty.NewMenuLine(Tr("Delete Password…"), "win.delete")
+    ]))
+    editing.AppendSection(.None, sinty.MenuOf([sinty.NewMenuLine(Tr("Find"), "win.find")]))
+    editing.AppendSection(.None, sinty.MenuOf([sinty.NewMenuLine(Tr("Settings"), "app.settings")]))
+    menu.AppendSubmenu(.Some(Tr("Edit")), editing)
+    const viewing = sit.NewMenu()
+    viewing.AppendSection(.None, sinty.MenuOf([
+        sinty.NewMenuLine(Tr("All Items"), "win.filter::all"),
+        sinty.NewMenuLine(Tr("Websites"), "win.filter::logins"),
+        sinty.NewMenuLine(Tr("Apps and Networks"), "win.filter::other")
+    ]))
+    viewing.AppendSection(.None, sinty.MenuOf([sinty.NewMenuLine(Tr("Show Sidebar"), "win.sidebar")]))
+    menu.AppendSubmenu(.Some(Tr("View")), viewing)
+    menu
+}
+
+fn serveDock() void {
+    const bus = sinty.SessionBus() else { return }
+    sinty.ServeDockReplies(bus, appId(), fn(pick sinty.DockPick) void {
+        if pick.Id != "generate-password" {
+            pick.Done()
+            return
+        }
+        pick.Copy(GeneratePassword(QuickLength(), true, true, true), true, ClearSeconds())
+    }) else { return }
+}
+
+fn main(args [String]) i32 {
+    i18n.SetLocale(TextDomain(), i18n.ProgramLocaleDirectory())
+    serveDock()
+    sinty.RunApp<PasswordsApp>(appId(), "singularity-passwords", Tr("Passwords"), true, args, fn(host sinty.AppHost) PasswordsApp {
+        PasswordsApp { host = host generatePending = false }
+    })
+}
+
+fn passwordsCss() String {
+    ".pw-list {\n" +
+        "    background: transparent;\n" +
+        "    padding: 0 12px 12px 12px;\n" +
+        "}\n" +
+        "\n" +
+        ".pw-list > row {\n" +
+        "    border-radius: 12px;\n" +
+        "    padding: 0;\n" +
+        "}\n" +
+        "\n" +
+        ".pw-row > box {\n" +
+        "    padding: 8px 10px;\n" +
+        "}\n" +
+        "\n" +
+        ".pw-list > row:selected {\n" +
+        "    background-color: alpha(@accent_bg_color, 0.18);\n" +
+        "    color: inherit;\n" +
+        "}\n" +
+        "\n" +
+        ".pw-avatar {\n" +
+        "    border-radius: 99px;\n" +
+        "    color: white;\n" +
+        "    font-weight: 700;\n" +
+        "}\n" +
+        "\n" +
+        ".pw-panel {\n" +
+        "    padding: 18px;\n" +
+        "    border-radius: 20px;\n" +
+        "    background-color: alpha(@window_fg_color, 0.05);\n" +
+        "}\n" +
+        "\n" +
+        ".pw-field {\n" +
+        "    padding: 10px 12px;\n" +
+        "    border-radius: 12px;\n" +
+        "    background-color: alpha(@window_fg_color, 0.05);\n" +
+        "}\n" +
+        "\n" +
+        ".pw-secret {\n" +
+        "    font-family: monospace;\n" +
+        "    letter-spacing: 1px;\n" +
+        "}\n" +
+        "\n" +
+        ".pw-entry {\n" +
+        "    font-family: monospace;\n" +
+        "    border-radius: 12px;\n" +
+        "}\n" +
+        "\n" +
+        ".pw-notes {\n" +
+        "    border-radius: 12px;\n" +
+        "    padding: 8px;\n" +
+        "    background-color: alpha(@window_fg_color, 0.05);\n" +
+        "}\n" +
+        "\n" +
+        ".pw-meter trough {\n" +
+        "    min-height: 6px;\n" +
+        "    border-radius: 99px;\n" +
+        "}\n" +
+        "\n" +
+        ".pw-meter block.filled {\n" +
+        "    border-radius: 99px;\n" +
+        "}\n" +
+        "\n" +
+        ".pw-meter.level-0 block.filled,\n" +
+        ".pw-meter.level-1 block.filled {\n" +
+        "    background-color: @error_color;\n" +
+        "}\n" +
+        "\n" +
+        ".pw-meter.level-2 block.filled {\n" +
+        "    background-color: @warning_color;\n" +
+        "}\n" +
+        "\n" +
+        ".pw-meter.level-3 block.filled,\n" +
+        ".pw-meter.level-4 block.filled {\n" +
+        "    background-color: @success_color;\n" +
+        "}\n" +
+        ".pw-color-0 { background-color: #2a78d6; }\n" +
+        ".pw-color-1 { background-color: #eb6834; }\n" +
+        ".pw-color-2 { background-color: #1baf7a; }\n" +
+        ".pw-color-3 { background-color: #eda100; }\n" +
+        ".pw-color-4 { background-color: #e87ba4; }\n" +
+        ".pw-color-5 { background-color: #4a3aa7; }\n" +
+        ".pw-color-6 { background-color: #e34948; }\n" +
+        ".pw-color-7 { background-color: #199e70; }\n" +
+        ".pw-size-36 { font-size: 18px; }\n.pw-size-48 { font-size: 24px; }\n"
+}

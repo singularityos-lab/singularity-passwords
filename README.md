@@ -8,10 +8,9 @@ Passwords for the [Singularity Desktop Environment](https://github.com/singulari
 
 ## Requirements
 
-- [Meson](https://mesonbuild.com/) ≥ 1.0
-- [Vala](https://vala.dev/) compiler
-- libgee-0.8, GTK4
-- [libsingularity](https://github.com/singularityos-lab/libsingularity)
+- [Meson](https://mesonbuild.com/) ≥ 0.59
+- [Foundation](https://github.com/foundation-lang) SDK
+- [sit](https://github.com/singularityos-lab/sit) and [libsinty](https://github.com/singularityos-lab/libsinty), found in `../libsinty-own`
 
 ## Build & Install
 
@@ -20,6 +19,9 @@ meson setup build
 meson compile -C build
 meson install -C build
 ```
+
+`-Dfoundation_binary=PATH` installs a program that is already built.
+`-Dlegacy_vala=true` builds the Vala sources kept in `legacy`.
 
 ## License
 

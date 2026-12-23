@@ -1,0 +1,430 @@
+package main
+
+import sinty.collections as col
+import sinty.numeric as numeric
+import sit.gio as gio
+import std.bytes
+import std.format
+import std.parse
+import std.text
+import texts
+
+/// The small letters of a password, without the ones that look alike.
+fn LowerLetters() String { "abcdefghijkmnopqrstuvwxyz" }
+
+/// The capital letters of a password, without the ones that look alike.
+fn UpperLetters() String { "ABCDEFGHJKLMNPQRSTUVWXYZ" }
+
+/// The digits of a password, without the ones that look alike.
+fn PasswordDigits() String { "23456789" }
+
+/// The symbols of a password.
+fn PasswordSymbols() String { "!#$%&*+-=?@^_~" }
+
+fn phraseWords() String {
+    "acid acorn actor agent alarm album alpine amber anchor angle apple april arctic arena armor arrow atlas atom autumn avocado badge baker bamboo banjo barley basil beacon beaver berry birch bishop blanket blossom bonus border bottle brave breeze bridge bronze bubble buffalo cable cactus camera canal candle canyon captain carbon cargo carpet castle cedar cello chalk cherry chess cider cinema circus citrus clover cobalt comet copper coral cosmos cotton cradle crater crystal cupid dahlia dancer delta denim desert diamond dolphin dragon drift eagle echo eclipse ember emerald engine falcon feather fern fiddle flint fossil fountain galaxy garden garlic gazelle geyser ginger glacier globe granite gravity guitar hammer harbor harvest hazel helium heron honey horizon husky igloo indigo iris island ivory jaguar jasmine jelly jungle kayak kernel kettle kiwi koala lagoon lantern laser lemon lilac linen lizard lotus lunar magnet mango maple marble meadow melon meteor mint mirror monsoon mosaic nectar needle neon nickel noodle nutmeg oasis ocean olive onyx opal orbit orchid otter oyster paddle panda paper parrot peach pebble pepper piano pilot pixel planet plum polar pollen poppy prism puzzle quartz quill rabbit radar raven ribbon river robin rocket saddle saffron salmon sapphire satin scarlet shadow silver sketch solar sonic spark sphinx spruce squash statue storm sugar summit sunset swan tango thunder tiger timber topaz tulip tundra turbo umbrella valley vanilla velvet violet volcano waffle walnut willow winter wizard yacht yodel zebra zenith zephyr"
+}
+
+fn randomBelow(count u64) u64 {
+    const limit u64 = 4294967295 - (4294967295 % count)
+    while true {
+        const drawn = bytes.Random(4) else { panic("no random numbers") }
+        var value u64 = 0
+        var at u64 = 4
+        while at > 0 {
+            at -= 1
+            const part = drawn.At(at) else { 0 }
+            value = value * 256 + part
+        }
+        if value < limit return value % count
+    }
+    0
+}
+
+fn randomLetter(letters String) String {
+    const at = randomBelow(text.ByteLen(letters))
+    texts.Slice(letters, at, at + 1)
+}
+
+/// Generates a password that holds at least one letter of every kind asked for.
+fn GeneratePassword(length i32, upper bool, digits bool, symbols bool) String {
+    var sets = texts.NewList()
+    sets.Append(LowerLetters())
+    if upper { sets.Append(UpperLetters()) }
+    if digits { sets.Append(PasswordDigits()) }
+    if symbols { sets.Append(PasswordSymbols()) }
+    const all = texts.Join(sets, "")
+    const count = if length > sets.Len() { length } else { sets.Len() }
+    var letters = col.NewVec<String>()
+    var at = 0
+    while at < count {
+        letters.Push(if at < sets.Len() { randomLetter(sets.At(at)) } else { randomLetter(all) })
+        at += 1
+    }
+    at = count - 1
+    while at > 0 {
+        const last = u64.From(at) else { 0 }
+        const other = i32.From(randomBelow(last + 1)) else { 0 }
+        letters.Swap(at, other)
+        at -= 1
+    }
+    var password = ""
+    letters.Each(fn(index i32, letter String) void capture(&password) {
+        discard index
+        password = password + letter
+    })
+    password
+}
+
+/// Generates a phrase of words joined by hyphens, one of them ending with a digit.
+fn GeneratePassphrase(words i32) String {
+    const list = texts.Split(phraseWords(), 32)
+    const choices = u64.From(list.Len()) else { 1 }
+    const count = u64.From(words) else { 1 }
+    const numbered = i32.From(randomBelow(count)) else { 0 }
+    var picked = texts.NewList()
+    var at = 0
+    while at < words {
+        const chosen = i32.From(randomBelow(choices)) else { 0 }
+        const word = list.At(chosen)
+        picked.Append(if at == numbered { word + format.U64(randomBelow(10)) } else { word + "" })
+        at += 1
+    }
+    texts.Join(picked, "-")
+}
+
+/// How hard a password is to guess.
+enum Strength {
+    VeryWeak
+    Weak
+    Fair
+    Strong
+    VeryStrong
+}
+
+/// Names a strength for the person.
+fn StrengthLabel(strength Strength) String {
+    match strength {
+        VeryWeak: Tr("Very weak")
+        Weak: Tr("Weak")
+        Fair: Tr("Fair")
+        Strong: Tr("Strong")
+        VeryStrong: Tr("Very strong")
+    }
+}
+
+/// Places a strength on a scale from 0 to 4.
+fn StrengthLevel(strength Strength) i32 {
+    match strength {
+        VeryWeak: 0
+        Weak: 1
+        Fair: 2
+        Strong: 3
+        VeryStrong: 4
+    }
+}
+
+fn commonPasswords() texts.List {
+    texts.Split("password 123456 12345678 qwerty letmein welcome admin iloveyou monkey dragon football abc123 111111 sunshine princess password1 passw0rd trustno1", 32)
+}
+
+/// Estimates the bits of a password.
+fn PasswordBits(password String) f64 {
+    if password == "" return 0.0
+    var lower = false
+    var upper = false
+    var digit = false
+    var symbol = false
+    var foreignLetter = false
+    var length = 0
+    var seen = col.NewMap<bool>()
+    const letters = splitLetters(password)
+    letters.Each(fn(index i32, letter String) void capture(&lower, &upper, &digit, &symbol, &foreignLetter, &length, &seen) {
+        discard index
+        const first = texts.ByteAt(letter, 0)
+        if first >= 97 && first <= 122 { lower = true }
+        if first >= 65 && first <= 90 { upper = true }
+        if first >= 48 && first <= 57 { digit = true }
+        if first < 128 && !isPlain(first) { symbol = true }
+        if first >= 128 { foreignLetter = true }
+        length += 1
+        seen.Set(letter, true)
+    })
+    var pool = 0.0
+    if lower { pool += 26.0 }
+    if upper { pool += 26.0 }
+    if digit { pool += 10.0 }
+    if symbol { pool += 33.0 }
+    if foreignLetter { pool += 100.0 }
+    if pool < 2.0 { pool = 2.0 }
+    const varied = f64.From(seen.Len()) * 1.5 + 1.0
+    const whole = f64.From(length)
+    const effective = if whole < varied { whole } else { varied }
+    var estimate = effective * numeric.Log2(pool)
+    const small = gio.Utf8Strdown(password)
+    const common = commonPasswords()
+    var at = 0
+    while at < common.Len() {
+        if text.Contains(small, common.At(at)) && estimate > 10.0 { estimate = 10.0 }
+        at += 1
+    }
+    const parts = texts.Split(password, 45).Len()
+    const phrase = f64.From(parts) * 11.0
+    if parts >= 4 && phrase > estimate { estimate = phrase }
+    estimate
+}
+
+fn isPlain(code u64) bool {
+    (code >= 97 && code <= 122) || (code >= 65 && code <= 90) || (code >= 48 && code <= 57)
+}
+
+fn splitLetters(value String) col.Vec<String> {
+    var letters = col.NewVec<String>()
+    const size = text.ByteLen(value)
+    var start u64 = 0
+    while start < size {
+        var end = start + 1
+        while end < size && texts.ByteAt(value, end) >= 128 && texts.ByteAt(value, end) < 192 { end += 1 }
+        letters.Push(texts.Slice(value, start, end))
+        start = end
+    }
+    letters
+}
+
+/// Rates a password.
+fn RatePassword(password String) Strength {
+    const estimate = PasswordBits(password)
+    if estimate < 28.0 return .VeryWeak
+    if estimate < 40.0 return .Weak
+    if estimate < 60.0 return .Fair
+    if estimate < 90.0 return .Strong
+    .VeryStrong
+}
+
+/// One login of a CSV file.
+struct CsvRecord implements col.Cloner<CsvRecord> {
+    Name String
+    Url String
+    Username String
+    Password String
+    Notes String
+
+    fn Clone(self) CsvRecord {
+        CsvRecord {
+            Name = text.Copy(self.Name)
+            Url = text.Copy(self.Url)
+            Username = text.Copy(self.Username)
+            Password = text.Copy(self.Password)
+            Notes = text.Copy(self.Notes)
+        }
+    }
+}
+
+/// Splits a CSV text in rows of fields.
+fn ParseCsv(source String) col.Vec<texts.List> {
+    var rows = col.NewVec<texts.List>()
+    var row = texts.NewList()
+    var field = ""
+    var quoted = false
+    var any = false
+    const size = text.ByteLen(source)
+    const marked = texts.ByteAt(source, 0) == 239 && texts.ByteAt(source, 1) == 187 && texts.ByteAt(source, 2) == 191
+    var at u64 = if marked { 3 } else { 0 }
+    var start = at
+    while at < size {
+        const code = texts.ByteAt(source, at)
+        if quoted {
+            if code != 34 {
+                at += 1
+                continue
+            }
+            field = field + texts.Slice(source, start, at)
+            if texts.ByteAt(source, at + 1) == 34 {
+                field = field + "\""
+                at += 2
+            } else {
+                quoted = false
+                at += 1
+            }
+            start = at
+            continue
+        }
+        if code != 34 && code != 44 && code != 10 && code != 13 {
+            at += 1
+            any = true
+            continue
+        }
+        field = field + texts.Slice(source, start, at)
+        at += 1
+        if code == 34 {
+            quoted = true
+            any = true
+        }
+        if code == 44 {
+            row.Append(replace field with "")
+            any = true
+        }
+        if code == 10 || code == 13 {
+            if code == 13 && texts.ByteAt(source, at) == 10 { at += 1 }
+            if any || field != "" {
+                row.Append(replace field with "")
+                rows.Push(replace row with texts.NewList())
+            }
+            any = false
+        }
+        start = at
+    }
+    field = field + texts.Slice(source, start, size)
+    if any || field != "" {
+        row.Append($field)
+        rows.Push($row)
+    }
+    rows
+}
+
+fn columnOf(header texts.List, names String) i32 {
+    const wanted = texts.Split(names, 32)
+    var at = 0
+    while at < header.Len() {
+        if wanted.Contains(gio.Utf8Strdown(gio.StrStrip(header.At(at)))) return at
+        at += 1
+    }
+    -1
+}
+
+fn cellOf(row texts.List, column i32) String {
+    if column < 0 || column >= row.Len() return ""
+    row.At(column)
+}
+
+/// Reads the logins of a CSV file saved by a browser or a password manager.
+fn ImportCsv(source String) Result<col.Vec<CsvRecord>, SecretError> {
+    const rows = ParseCsv(source)
+    var records = col.NewVec<CsvRecord>()
+    if rows.Len() == 0 return .Ok(records)
+    var name = -1
+    var address = -1
+    var user = -1
+    var password = -1
+    var note = -1
+    rows.Visit(0, fn(header texts.List) void capture(&name, &address, &user, &password, &note) {
+        name = columnOf(header, "name title label")
+        address = columnOf(header, "url login_uri website origin hostname")
+        user = columnOf(header, "username login_username user login email")
+        password = columnOf(header, "password login_password")
+        note = columnOf(header, "note notes extra comment")
+    })
+    if password < 0 return .Err(secretError(.Failed, Tr("The file has no password column")))
+    rows.Each(fn(index i32, row texts.List) void capture(name, address, user, password, note, &records) {
+        if index == 0 return
+        var record = CsvRecord {
+            Name = cellOf(row, name) Url = cellOf(row, address) Username = cellOf(row, user) Password = cellOf(row, password)
+            Notes = cellOf(row, note)
+        }
+        if record.Password == "" && record.Username == "" return
+        if record.Name == "" { record.Name = text.Copy(record.Url) }
+        records.Push($record)
+    })
+    .Ok(records)
+}
+
+struct webAddress {
+    scheme String
+    host String
+    port i32
+}
+
+fn schemeEnd(address String) Option<u64> {
+    const colon = text.Find(address, ":") else { return .None }
+    if colon == 0 return .None
+    var at u64 = 0
+    while at < colon {
+        const code = texts.ByteAt(address, at)
+        const letter = (code >= 97 && code <= 122) || (code >= 65 && code <= 90)
+        const inner = at > 0 && ((code >= 48 && code <= 57) || code == 43 || code == 45 || code == 46)
+        if !letter && !inner return .None
+        at += 1
+    }
+    .Some(colon)
+}
+
+fn authorityEnd(address String, start u64) u64 {
+    var at = start
+    while at < text.ByteLen(address) {
+        const code = texts.ByteAt(address, at)
+        if code == 47 || code == 63 || code == 35 return at
+        at += 1
+    }
+    at
+}
+
+fn parseWebAddress(address String) Option<webAddress> {
+    const colon = schemeEnd(address) else { return .None }
+    const scheme = gio.Utf8Strdown(texts.Slice(address, 0, colon))
+    if texts.Slice(address, colon, colon + 3) != "://" return .None
+    var place = texts.Slice(address, colon + 3, authorityEnd(address, colon + 3))
+    const user = lastByte(place, 64)
+    match user {
+        Some(at): { place = texts.Slice(place, at + 1, text.ByteLen(place)) }
+        None: {}
+    }
+    var number = ""
+    var host = text.Copy(place)
+    if text.StartsWith(place, "[") {
+        const end = text.Find(place, "]") else { return .None }
+        host = texts.Slice(place, 1, end)
+        const rest = texts.Slice(place, end + 1, text.ByteLen(place))
+        if rest != "" && !text.StartsWith(rest, ":") return .None
+        number = texts.Slice(rest, 1, text.ByteLen(rest))
+    } else {
+        match lastByte(place, 58) {
+            Some(at): {
+                host = texts.Slice(place, 0, at)
+                number = texts.Slice(place, at + 1, text.ByteLen(place))
+            }
+            None: {}
+        }
+    }
+    if text.Contains(host, " ") return .None
+    if host == "" return .None
+    if number == "" return .Some(webAddress { scheme = scheme host = host port = -1 })
+    const port = parse.I32(number) else { return .None }
+    if port < 0 || port > 65535 return .None
+    .Some(webAddress { scheme = scheme host = host port = port })
+}
+
+fn lastByte(value String, wanted u64) Option<u64> {
+    var at = text.ByteLen(value)
+    while at > 0 {
+        at -= 1
+        if texts.ByteAt(value, at) == wanted return .Some(at)
+    }
+    .None
+}
+
+/// Reduces a web address to its scheme, host and unusual port; anything else stays as it is.
+fn WebOrigin(address String) String {
+    const found = parseWebAddress(gio.StrStrip(address)) else { return text.Copy(address) }
+    if found.scheme != "https" && found.scheme != "http" return text.Copy(address)
+    const host = gio.Utf8Strdown(if text.Contains(found.host, ":") { "[" + found.host + "]" } else { found.host + "" })
+    const usual = found.port < 0 || (found.scheme == "https" && found.port == 443) || (found.scheme == "http" && found.port == 80)
+    if usual return found.scheme + "://" + host
+    found.scheme + "://" + host + ":" + format.I32(found.port)
+}
+
+fn csvField(value String) String {
+    const special = text.Contains(value, ",") || text.Contains(value, "\"") || text.Contains(value, "\n") || text.Contains(value, "\r")
+    if !special return text.Copy(value)
+    "\"" + texts.Replace(value, "\"", "\"\"") + "\""
+}
+
+/// Writes logins as a CSV text that browsers read.
+fn ExportCsv(records col.Vec<CsvRecord>) String {
+    var out = "name,url,username,password,note\n"
+    records.Each(fn(index i32, record CsvRecord) void capture(&out) {
+        discard index
+        out = out + csvField(record.Name) + "," + csvField(record.Url) + "," + csvField(record.Username) + "," +
+            csvField(record.Password) + "," + csvField(record.Notes) + "\n"
+    })
+    out
+}

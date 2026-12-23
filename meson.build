@@ -1,4 +1,4 @@
-project('singularity-passwords', ['vala', 'c'],
+project('singularity-passwords', 'c',
   version: '0.1.0',
   meson_version: '>= 0.59.0'
 )
@@ -8,33 +8,57 @@ add_project_arguments('-DGETTEXT_PACKAGE="singularity-passwords"', language: 'c'
 add_project_arguments('-w', language: 'c')
 subdir('po')
 
-gee_dep = dependency('gee-0.8')
-gio_dep = dependency('gio-2.0')
-math_dep = meson.get_compiler('c').find_library('m')
+foundation_binary = get_option('foundation_binary')
 
-core = files('src/secret.vala', 'src/tools.vala')
+if get_option('legacy_vala')
+  add_languages('vala', native: false)
+  gee_dep = dependency('gee-0.8')
+  gio_dep = dependency('gio-2.0')
+  math_dep = meson.get_compiler('c').find_library('m')
 
-gtk_dep = dependency('sit-1')
-libsingularity_dep = dependency('singularity-1.0',
-  fallback: ['libsingularity', 'libsingularity_dep']
-)
+  core = files('legacy/src/secret.vala', 'legacy/src/tools.vala')
 
-if not meson.is_subproject() and libsingularity_dep.type_name() == 'internal'
-  libsingularity_vapi_dir = join_paths(meson.project_build_root(), 'subprojects', 'libsingularity')
-  add_project_arguments(['--vapidir=' + libsingularity_vapi_dir], language: 'vala')
+  gtk_dep = dependency('sit-1')
+  libsingularity_dep = dependency('singularity-1.0',
+    fallback: ['libsingularity', 'libsingularity_dep']
+  )
+
+  if not meson.is_subproject() and libsingularity_dep.type_name() == 'internal'
+    libsingularity_vapi_dir = join_paths(meson.project_build_root(), 'subprojects', 'libsingularity')
+    add_project_arguments(['--vapidir=' + libsingularity_vapi_dir], language: 'vala')
+  endif
+
+  tools_test = executable('passwords-test',
+    core + files('legacy/tests/tools_test.vala'),
+    dependencies: [gee_dep, gio_dep, math_dep],
+  )
+  test('tools', tools_test)
+
+  executable('singularity-passwords',
+    core + files('legacy/src/search.vala', 'legacy/src/quick.vala', 'legacy/src/window.vala', 'legacy/src/agent_intents.vala', 'legacy/src/app.vala'),
+    dependencies: [gtk_dep, gee_dep, gio_dep, math_dep, libsingularity_dep],
+    install: true
+  )
+elif foundation_binary == ''
+  foundationc = find_program('foundationc')
+  headers = run_command('pkg-config', '--cflags-only-I', 'gobject-2.0',
+    check: true).stdout().strip()
+  build_env = environment()
+  build_env.prepend('CPATH', headers.replace('-I', '').replace(' ', ':'))
+  custom_target('singularity-passwords',
+    output: 'singularity-passwords',
+    command: [foundationc, 'build', meson.current_source_dir() / 'singularity-passwords',
+              '--backend', 'llvm', '--native-link', 'sinty-system-core', '-o', '@OUTPUT@'],
+    env: build_env,
+    build_always_stale: true,
+    build_by_default: true,
+    install: true,
+    install_dir: get_option('bindir')
+  )
+else
+  install_data(foundation_binary, install_dir: get_option('bindir'),
+    install_mode: 'rwxr-xr-x', rename: 'singularity-passwords')
 endif
-
-tools_test = executable('passwords-test',
-  core + files('tests/tools_test.vala'),
-  dependencies: [gee_dep, gio_dep, math_dep],
-)
-test('tools', tools_test)
-
-executable('singularity-passwords',
-  core + files('src/search.vala', 'src/quick.vala', 'src/window.vala', 'src/agent_intents.vala', 'src/app.vala'),
-  dependencies: [gtk_dep, gee_dep, gio_dep, math_dep, libsingularity_dep],
-  install: true
-)
 
 install_data('data/dev.sinty.passwords.desktop',
   install_dir: get_option('datadir') / 'applications'

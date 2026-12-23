@@ -1,0 +1,142 @@
+package main
+
+import sinty
+import sinty.collections as col
+import sinty.i18n
+import sit
+import std.format
+import std.text
+
+/// The length of a password made with the default rules.
+fn QuickLength() i32 { 20 }
+
+fn hiddenPassword(count i32) String {
+    var dots = ""
+    var at = 0
+    while at < count {
+        dots = dots + "•"
+        at += 1
+    }
+    dots
+}
+
+/// Shows a dialog with a new password to copy.
+fn OpenGenerateDialog(host sinty.AppHost) void {
+    const dialog = sinty.NewApplicationDialog(.Some(host.Application.Native), Tr("New Password"), 440, false)
+    const window = dialog.Window
+    window.SetDefaultSize(440, 0)
+
+    const box = sit.NewBox(.Vertical, 14)
+    box.SetMarginTop(20)
+    box.SetMarginBottom(24)
+    box.SetMarginStart(28)
+    box.SetMarginEnd(28)
+
+    const field = sit.NewBox(.Horizontal, 8)
+    field.AddCssClass("pw-field")
+    const shown = sit.NewLabel("")
+    shown.AddCssClass("pw-secret")
+    shown.SetXalign(0.0)
+    shown.SetHexpand(true)
+    shown.SetWrap(true)
+    shown.SetWrapMode(.Char)
+    field.Append(shown)
+    const reveal = sit.NewToggleButton()
+    reveal.SetIconName("view-reveal-symbolic")
+    reveal.SetTooltipText(Tr("Show Password"))
+    reveal.AddCssClass("flat")
+    reveal.AddCssClass("circular")
+    reveal.SetValign(.Center)
+    field.Append(reveal)
+    box.Append(field)
+
+    const rules = "Generated with the default rules: %d characters with capital letters, numbers and symbols."
+    const hint = sit.NewLabel(i18n.Fill1(Tr(rules), format.I32(QuickLength())))
+    hint.AddCssClass("dim-label")
+    hint.SetWrap(true)
+    hint.SetXalign(0.0)
+    box.Append(hint)
+
+    const status = sit.NewLabel("")
+    status.AddCssClass("caption")
+    status.SetXalign(0.0)
+    status.SetVisible(false)
+    box.Append(status)
+
+    const buttons = sit.NewBox(.Horizontal, 12)
+    buttons.SetHalign(.End)
+    buttons.SetMarginTop(6)
+    const again = sit.NewButtonWithLabel(Tr("Generate Again"))
+    again.AddCssClass("pill")
+    buttons.Append(again)
+    const copy = sit.NewButtonWithLabel(Tr("Copy"))
+    copy.AddCssClass("pill")
+    copy.AddCssClass("suggested-action")
+    buttons.Append(copy)
+    box.Append(buttons)
+    dialog.Content.Append(box)
+
+    const form = quickForm { id = sinty.NewStateId() shown = shown status = status reveal = reveal }
+    quickPasswords.Edit(fn(&kept col.Map<String>) void capture(form) { kept.Set(form.key(), "") })
+    discard reveal.OnToggled(fn() void capture(form) { form.sync() })
+    discard again.OnClicked(fn() void capture(form) { form.generate() })
+    discard copy.OnClicked(fn() void capture(form, host, copy) {
+        CopySecret(host, copy.GetClipboard(), form.password())
+        form.status.SetLabel(i18n.Fill1(Tr("Copied. Clipboard clears in %u seconds."), format.U32(ClearSeconds())))
+        form.status.SetVisible(true)
+    })
+    window.SetDefaultWidget(copy)
+    form.generate()
+    discard window.OnMap(fn() void capture(copy) { discard copy.GrabFocus() })
+    discard window.OnCloseRequest(fn() bool capture(form) {
+        form.forget()
+        false
+    })
+    window.Present()
+}
+
+@threadlocal
+var quickPasswords col.Map<String> = col.NewMap<String>()
+
+struct quickForm {
+    id u64
+    shown sit.Label
+    status sit.Label
+    reveal sit.ToggleButton
+
+    fn key(self) String { format.U64(self.id) }
+
+    fn password(self) String {
+        const key = self.key()
+        var value = ""
+        quickPasswords.Edit(fn(&kept col.Map<String>) void capture(key, &value) {
+            discard kept.Visit(key, fn(found String) void capture(&value) { value = text.Copy(found) })
+        })
+        value
+    }
+
+    fn generate(self) void {
+        const key = self.key()
+        const fresh = GeneratePassword(QuickLength(), true, true, true)
+        quickPasswords.Edit(fn(&kept col.Map<String>) void capture(key, fresh) { kept.Set(key, text.Copy(fresh)) })
+        self.status.SetVisible(false)
+        self.sync()
+    }
+
+    fn sync(self) void {
+        const password = self.password()
+        if self.reveal.GetActive() {
+            self.shown.SetLabel(password)
+            self.reveal.SetTooltipText(Tr("Hide Password"))
+            return
+        }
+        self.shown.SetLabel(hiddenPassword(splitLetters(password).Len()))
+        self.reveal.SetTooltipText(Tr("Show Password"))
+    }
+
+    fn forget(self) void {
+        const key = self.key()
+        quickPasswords.Edit(fn(&kept col.Map<String>) void capture(key) { discard kept.Remove(key) })
+        self.shown.SetLabel("")
+    }
+}

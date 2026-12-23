@@ -1,0 +1,202 @@
+package main
+
+import sinty
+import sinty.collections as col
+import sit
+import sit.gio as gio
+import std.format
+import std.text
+import texts
+
+struct passwordForm {
+    password sit.PasswordEntry
+    meter sit.LevelBar
+    meterLabel sit.Label
+    kind sinty.SelectionRow
+    length sinty.SpinRow
+    upper sinty.SwitchRow
+    digits sinty.SwitchRow
+    symbols sinty.SwitchRow
+
+    fn updateMeter(self) void {
+        const password = self.password.GetText()
+        const strength = RatePassword(password)
+        const level = StrengthLevel(strength)
+        self.meter.SetValue(if password == "" { 0.0 } else { f64.From(level) + 0.5 })
+        var at = 0
+        while at < 5 {
+            self.meter.RemoveCssClass("level-" + format.I32(at))
+            at += 1
+        }
+        self.meter.AddCssClass("level-" + format.I32(level))
+        self.meterLabel.SetLabel(if password == "" { "" } else { StrengthLabel(strength) })
+    }
+
+    fn generate(self) void {
+        const words = self.kind.SelectedIndex() == 1
+        self.length.Row.SetVisible(!words)
+        self.upper.Action.Row.SetVisible(!words)
+        self.digits.Action.Row.SetVisible(!words)
+        self.symbols.Action.Row.SetVisible(!words)
+        if words {
+            self.password.SetText(GeneratePassphrase(5))
+            return
+        }
+        const length = i32.From(self.length.Spin.GetValue()) else { 20 }
+        self.password.SetText(GeneratePassword(length, self.upper.GetActive(), self.digits.GetActive(), self.symbols.GetActive()))
+    }
+}
+
+fn headingLabel(value String) sit.Label {
+    const label = sit.NewLabel(value)
+    label.SetXalign(0.0)
+    label.AddCssClass("heading")
+    label
+}
+
+/// Puts a value on every key that is already there, or on a fallback key when none is.
+fn SetShared(&attributes col.Map<String>, keys texts.List, fallback String, value String) void {
+    var changed = false
+    var at = 0
+    while at < keys.Len() {
+        const key = keys.At(at)
+        if attributes.Has(key) {
+            attributes.Set(key, text.Copy(value))
+            changed = true
+        }
+        at += 1
+    }
+    if !changed && value != "" { attributes.Set(fallback, text.Copy(value)) }
+}
+
+/// Opens the dialog that creates an item or changes one.
+fn OpenEditDialog(window PasswordsWindow, entry Option<SecretEntry>, secret Option<String>) void {
+    var base = NewSecretEntry()
+    var fresh = true
+    match entry {
+        Some(found): {
+            base = found.Clone()
+            fresh = false
+        }
+        None: base.Attributes.Set("xdg:schema", PasswordSchema())
+    }
+    const dialog = sinty.NewAppDialog(window.window.Window, if fresh { Tr("New Password") } else { Tr("Edit Password") }, 460, true)
+    dialog.Window.SetDefaultSize(460, 600)
+    const scroll = sit.NewScrolledWindow()
+    scroll.SetPolicy(.Never, .Automatic)
+    scroll.SetVexpand(true)
+    const box = sit.NewBox(.Vertical, 14)
+    box.SetMarginStart(18)
+    box.SetMarginEnd(18)
+    box.SetMarginTop(4)
+    box.SetMarginBottom(8)
+    scroll.SetChild(box)
+    const group = sinty.NewPreferencesGroup("")
+    const name = sinty.NewEntryRow(Tr("Name"), base.Label)
+    const site = sinty.NewEntryRow(Tr("Website"), base.Url())
+    const user = sinty.NewEntryRow(Tr("Username"), base.Username())
+    group.AddRow(name.Row)
+    group.AddRow(site.Row)
+    group.AddRow(user.Row)
+    box.Append(group.Root)
+
+    const passwordBox = sit.NewBox(.Vertical, 6)
+    passwordBox.Append(headingLabel(Tr("Password")))
+    const password = sit.NewPasswordEntry()
+    password.SetShowPeekIcon(true)
+    password.SetHexpand(true)
+    password.AddCssClass("pw-entry")
+    match secret {
+        Some(value): password.SetText(value)
+        None: {}
+    }
+    passwordBox.Append(password)
+    const meter = sit.NewLevelBarForInterval(0.0, 4.0)
+    meter.AddCssClass("pw-meter")
+    const meterLabel = smallLabel("")
+    passwordBox.Append(meter)
+    passwordBox.Append(meterLabel)
+    box.Append(passwordBox)
+
+    const generator = sinty.NewPreferencesGroup(Tr("Generate"))
+    var kinds = texts.NewList()
+    kinds.Append(Tr("Random characters"))
+    kinds.Append(Tr("Words"))
+    const kind = sinty.NewSelectionRow(Tr("Type"), kinds, Tr("Random characters"))
+    const length = sinty.NewSpinRow(Tr("Length"), "", 8.0, 64.0, 1.0, 20.0)
+    const upper = sinty.NewSwitchRow(Tr("Capital letters"), "", true)
+    const digits = sinty.NewSwitchRow(Tr("Numbers"), "", true)
+    const symbols = sinty.NewSwitchRow(Tr("Symbols"), "", true)
+    generator.AddRow(kind.Row())
+    generator.AddRow(length.Row)
+    generator.AddRow(upper.Action.Row)
+    generator.AddRow(digits.Action.Row)
+    generator.AddRow(symbols.Action.Row)
+    box.Append(generator.Root)
+    const make = sit.NewButtonWithLabel(Tr("Generate Password"))
+    make.AddCssClass("pill")
+    make.SetHalign(.Start)
+    box.Append(make)
+
+    box.Append(headingLabel(Tr("Notes")))
+    const notes = sit.NewTextView()
+    notes.SetWrapMode(.WordChar)
+    notes.AddCssClass("pw-notes")
+    notes.GetBuffer().SetText(base.Notes(), -1)
+    notes.SetSizeRequest(-1, 80)
+    box.Append(notes)
+
+    const form = passwordForm {
+        password = password meter = meter meterLabel = meterLabel kind = kind length = length upper = upper digits = digits symbols = symbols
+    }
+    discard password.OnChanged(fn() void capture(form) { form.updateMeter() })
+    discard make.OnClicked(fn() void capture(form) { form.generate() })
+    kind.OnSelected(fn(chosen String) void capture(form) {
+        discard chosen
+        form.generate()
+    })
+    discard length.Spin.OnValueChanged(fn() void capture(form) { form.generate() })
+    upper.OnActiveChanged(fn() void capture(form) { form.generate() })
+    digits.OnActiveChanged(fn() void capture(form) { form.generate() })
+    symbols.OnActiveChanged(fn() void capture(form) { form.generate() })
+    if fresh { form.generate() }
+    form.updateMeter()
+
+    const bar = sit.NewBox(.Horizontal, 8)
+    bar.SetMarginStart(18)
+    bar.SetMarginEnd(18)
+    bar.SetMarginBottom(16)
+    bar.SetMarginTop(4)
+    const spacer = sit.NewBox(.Horizontal, 0)
+    spacer.SetHexpand(true)
+    bar.Append(spacer)
+    const cancel = dialog.AddCancelButton(Tr("Cancel"))
+    const save = sit.NewButtonWithLabel(Tr("Save"))
+    save.AddCssClass("suggested-action")
+    bar.Append(cancel)
+    bar.Append(save)
+    discard save.OnClicked(fn() void capture(window, dialog, name, site, user, password, notes, fresh, $base) {
+        const address = gio.StrStrip(site.Text())
+        const account = gio.StrStrip(user.Text())
+        var label = gio.StrStrip(name.Text())
+        if label == "" { label = text.Copy(address) }
+        if label == "" { label = text.Copy(account) }
+        if label == "" {
+            name.Row.AddCssClass("error")
+            return
+        }
+        var attributes = CopyAttributes(base.Attributes)
+        SetShared(&attributes, UserKeys(), "username", account)
+        SetShared(&attributes, UrlKeys(), "url", address)
+        const written = gio.StrStrip(sit.TextBufferText(notes.GetBuffer()))
+        if written != "" { attributes.Set("notes", $written) } else { discard attributes.Remove("notes") }
+        const value = password.GetText()
+        dialog.CloseDialog()
+        window.SaveEntry(if fresh { Option<SecretEntry>.None } else { Option<SecretEntry>.Some(base.Clone()) }, label, attributes, value)
+    })
+    dialog.Content.Append(scroll)
+    dialog.Content.Append(bar)
+    dialog.Window.SetDefaultWidget(save)
+    dialog.OpenDialog()
+    discard name.GrabFocus()
+}

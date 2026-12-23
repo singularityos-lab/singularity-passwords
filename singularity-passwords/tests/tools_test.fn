@@ -1,0 +1,109 @@
+package main
+
+import sinty.collections as col
+import std.text
+import texts
+
+fn anyIn(password String, letters String) bool {
+    var at u64 = 0
+    while at < text.ByteLen(password) {
+        if text.Contains(letters, texts.Slice(password, at, at + 1)) return true
+        at += 1
+    }
+    false
+}
+
+fn onlyIn(password String, letters String) bool {
+    var at u64 = 0
+    while at < text.ByteLen(password) {
+        if !text.Contains(letters, texts.Slice(password, at, at + 1)) return false
+        at += 1
+    }
+    true
+}
+
+test "generated passwords hold every kind of letter" {
+    var round = 0
+    while round < 200 {
+        const password = GeneratePassword(16, true, true, true)
+        expect(text.ByteLen(password) == 16)
+        expect(anyIn(password, LowerLetters()))
+        expect(anyIn(password, UpperLetters()))
+        expect(anyIn(password, PasswordDigits()))
+        expect(anyIn(password, PasswordSymbols()))
+        round += 1
+    }
+    expect(onlyIn(GeneratePassword(8, false, false, false), LowerLetters()))
+    expect(GeneratePassword(12, true, true, true) != GeneratePassword(12, true, true, true))
+    expect(texts.Split(GeneratePassphrase(5), 45).Len() == 5)
+}
+
+test "the meter tells weak passwords from strong ones" {
+    expect(StrengthLevel(RatePassword("")) == 0)
+    expect(StrengthLevel(RatePassword("password123")) == 0)
+    expect(StrengthLevel(RatePassword("aaaaaaaaaaaaaaaaaaaa")) <= 1)
+    expect(StrengthLevel(RatePassword("Tr0ub4dor")) == 2)
+    expect(StrengthLevel(RatePassword("xK9#mP2$vL7@qR4!")) >= 3)
+    expect(StrengthLevel(RatePassword("correct-horse-battery-staple")) >= 3)
+}
+
+fn imported(source String) col.Vec<CsvRecord> {
+    const records = ImportCsv(source) else { panic("import") }
+    records
+}
+
+test "CSV files of browsers are read" {
+    const records = imported("name,url,username,password,note\nGitHub,https://github.com/login,ada,\"p,a\"\"ss\",\"line1\nline2\"\n,https://x.org,bob,secret,\n")
+    expect(records.Len() == 2)
+    records.Visit(0, fn(record CsvRecord) void {
+        expect(record.Name == "GitHub")
+        expect(record.Password == "p,a\"ss")
+        expect(record.Notes == "line1\nline2")
+    })
+    records.Visit(1, fn(record CsvRecord) void {
+        expect(record.Name == "https://x.org")
+        expect(record.Username == "bob")
+    })
+    const firefox = imported("\"url\",\"username\",\"password\",\"httpRealm\"\r\n\"https://a.it\",\"u\",\"p\",\"\"\r\n")
+    expect(firefox.Len() == 1)
+    firefox.Visit(0, fn(record CsvRecord) void {
+        expect(record.Url == "https://a.it")
+        expect(record.Password == "p")
+    })
+    const manager = imported("folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n,,login,Bank,,,0,https://bank.it,me,pw,\n")
+    expect(manager.Len() == 1)
+    manager.Visit(0, fn(record CsvRecord) void {
+        expect(record.Url == "https://bank.it")
+        expect(record.Username == "me")
+        expect(record.Password == "pw")
+    })
+    const back = imported(ExportCsv(records))
+    expect(back.Len() == 2)
+    back.Visit(0, fn(record CsvRecord) void {
+        expect(record.Password == "p,a\"ss")
+        expect(record.Notes == "line1\nline2")
+    })
+    expect(ImportCsv("a,b\n1,2\n").IsErr())
+}
+
+test "web addresses are reduced to their origin" {
+    expect(WebOrigin("https://GitHub.com:443/login?x=1") == "https://github.com")
+    expect(WebOrigin("http://h.test:8080/a") == "http://h.test:8080")
+    expect(WebOrigin("ssh://box") == "ssh://box")
+}
+
+test "items show the site and the user they hold" {
+    var entry = NewSecretEntry()
+    entry.Attributes.Set("origin_url", "https://www.example.com:443/login?x=1")
+    entry.Attributes.Set("username_value", "ada")
+    expect(entry.Site() == "example.com")
+    expect(entry.Username() == "ada")
+    expect(entry.IsLogin())
+    expect(entry.Title() == "example.com")
+    entry.Label = "Example"
+    expect(entry.Title() == "Example")
+    var app = NewSecretEntry()
+    app.Attributes.Set("xdg:schema", "org.gnome.keyring.NetworkPassword")
+    expect(!app.IsLogin())
+    expect(app.Title() == "org.gnome.keyring.NetworkPassword")
+}

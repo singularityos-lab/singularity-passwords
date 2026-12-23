@@ -1,0 +1,1584 @@
+package main
+
+import sinty
+import sinty.collections as col
+import sinty.fibers
+import sinty.i18n
+import sit
+import sit.gio as gio
+import std.bytes
+import std.format
+import std.text
+import texts
+
+struct windowRecord {
+    store Option<Store>
+    watches col.Vec<u32>
+    keyrings col.Vec<KeyringInfo>
+    entries col.Vec<SecretEntry>
+    listed texts.List
+    current String
+    filter String
+    query String
+    shown Option<SecretEntry>
+    shownSecret Option<String>
+    clearClipboard u32
+    refreshing u32
+    failed bool
+    loading bool
+    restore Option<sinty.Variant>
+}
+
+@threadlocal
+var windowRecords col.Map<windowRecord> = col.NewMap<windowRecord>()
+
+/// The parts of a window the code updates.
+struct PasswordsWindow {
+    id u64
+    host sinty.AppHost
+    window sinty.AppWindow
+    sidebarBox sit.Box
+    search sinty.SearchBubble
+    addBubble sit.Button
+    lockBubble sit.Button
+    moreBubble sit.Button
+    stack sit.Stack
+    inner sit.Stack
+    lockedPage sinty.WelcomePage
+    emptyPage sinty.StatusPage
+    errorPage sinty.StatusPage
+    header sit.Box
+    title sit.Label
+    subtitle sit.Label
+    list sit.ListBox
+    revealer sit.Revealer
+    panelFields sit.Box
+    detailTitle sit.Label
+    detailSub sit.Label
+    avatarBox sit.Box
+
+    fn share(self) PasswordsWindow {
+        PasswordsWindow {
+            id = self.id
+            host = self.host
+            window = self.window
+            sidebarBox = self.sidebarBox
+            search = self.search
+            addBubble = self.addBubble
+            lockBubble = self.lockBubble
+            moreBubble = self.moreBubble
+            stack = self.stack
+            inner = self.inner
+            lockedPage = self.lockedPage
+            emptyPage = self.emptyPage
+            errorPage = self.errorPage
+            header = self.header
+            title = self.title
+            subtitle = self.subtitle
+            list = self.list
+            revealer = self.revealer
+            panelFields = self.panelFields
+            detailTitle = self.detailTitle
+            detailSub = self.detailSub
+            avatarBox = self.avatarBox
+        }
+    }
+
+    fn change(self, update fn(&windowRecord) void) void {
+        const key = format.U64(self.id)
+        windowRecords.Edit(fn(&table col.Map<windowRecord>) void capture(key, update) { discard table.Edit(key, update) })
+    }
+
+    fn alive(self) bool {
+        const key = format.U64(self.id)
+        windowRecords.Edit(fn(&table col.Map<windowRecord>) bool capture(key) { table.Has(key) })
+    }
+
+    fn see(self, look fn(windowRecord) void) void {
+        const key = format.U64(self.id)
+        windowRecords.With(fn(table col.Map<windowRecord>) void capture(key, look) { discard table.Visit(key, look) })
+    }
+
+    fn textOf(self, read fn(windowRecord) String) String {
+        var found = ""
+        self.change(fn(&record windowRecord) void capture(read, &found) { found = read(record) })
+        found
+    }
+
+    fn filter(self) String { self.textOf(fn(record windowRecord) String { text.Copy(record.filter) }) }
+
+    fn query(self) String { self.textOf(fn(record windowRecord) String { text.Copy(record.query) }) }
+
+    fn currentPath(self) String { self.textOf(fn(record windowRecord) String { text.Copy(record.current) }) }
+
+    fn setFilter(self, id String) void {
+        self.change(fn(&record windowRecord) void capture(id) { record.filter = text.Copy(id) })
+    }
+
+    fn setQuery(self, query String) void {
+        self.change(fn(&record windowRecord) void capture(query) { record.query = text.Copy(query) })
+    }
+
+    fn setCurrent(self, path String) void {
+        self.change(fn(&record windowRecord) void capture(path) { record.current = text.Copy(path) })
+    }
+
+    fn failed(self) bool {
+        var value = false
+        self.change(fn(&record windowRecord) void capture(&value) { value = record.failed })
+        value
+    }
+
+    fn store(self) Option<Store> {
+        var found Option<Store> = .None
+        self.see(fn(record windowRecord) void capture(&found) {
+            found = sinty.CloneOption<Store>(record.store, fn(store Store) Store { store.Clone() })
+        })
+        found
+    }
+
+    fn keyrings(self) col.Vec<KeyringInfo> {
+        var found = col.NewVec<KeyringInfo>()
+        self.change(fn(&record windowRecord) void capture(&found) { found = col.CloneVec<KeyringInfo>(record.keyrings) })
+        found
+    }
+
+    fn entries(self) col.Vec<SecretEntry> {
+        var found = col.NewVec<SecretEntry>()
+        self.change(fn(&record windowRecord) void capture(&found) { found = col.CloneVec<SecretEntry>(record.entries) })
+        found
+    }
+
+    fn current(self) Option<KeyringInfo> {
+        const path = self.currentPath()
+        var found Option<KeyringInfo> = .None
+        self.change(fn(&record windowRecord) void capture(path, &found) {
+            record.keyrings.Each(fn(index i32, keyring KeyringInfo) void capture(path, &found) {
+                discard index
+                if text.Equal(keyring.Path, path) { found = .Some(keyring.Clone()) }
+            })
+        })
+        found
+    }
+
+    fn unlocked(self) bool {
+        const keyring = self.current() else { return false }
+        !keyring.Locked
+    }
+
+    fn shown(self) Option<SecretEntry> {
+        var found Option<SecretEntry> = .None
+        self.see(fn(record windowRecord) void capture(&found) {
+            found = sinty.CloneOption<SecretEntry>(record.shown, fn(entry SecretEntry) SecretEntry { entry.Clone() })
+        })
+        found
+    }
+
+    fn shownPath(self) String {
+        const entry = self.shown() else { return "" }
+        text.Copy(entry.Path)
+    }
+
+    fn isShown(self, path String) bool {
+        const shown = self.shownPath()
+        shown != "" && text.Equal(shown, path)
+    }
+
+    fn entryAt(self, path String) Option<SecretEntry> {
+        var found Option<SecretEntry> = .None
+        self.change(fn(&record windowRecord) void capture(path, &found) {
+            record.entries.Each(fn(index i32, entry SecretEntry) void capture(path, &found) {
+                discard index
+                if text.Equal(entry.Path, path) { found = .Some(entry.Clone()) }
+            })
+        })
+        found
+    }
+
+    fn begin(self) void {
+        const window = self.share()
+        fibers.Start(fn() void capture(window) { window.start() })
+    }
+
+    fn start(self) void {
+        const connected = ConnectStore()
+        match connected {
+            Ok(store): {
+                self.keepStore(store)
+                self.reload()
+            }
+            Err(problem): self.showError(problem.Message)
+        }
+        if !self.alive() return
+        var restore Option<sinty.Variant> = .None
+        self.change(fn(&record windowRecord) void capture(&restore) {
+            record.loading = false
+            restore = replace record.restore with .None
+        })
+        match restore {
+            Some(data): self.applyMigration(data)
+            None: {}
+        }
+    }
+
+    fn keepStore(self, store Store) void {
+        if !self.alive() return
+        const window = self.share()
+        self.dropWatches()
+        const watches = store.Watch(fn() void capture(window) { window.refreshSoon() })
+        var pending Option<col.Vec<u32>> = .Some(watches)
+        self.change(fn(&record windowRecord) void capture(store, &pending) {
+            record.store = .Some(store.Clone())
+            match replace pending with .None {
+                Some(fresh): { record.watches = fresh }
+                None: {}
+            }
+        })
+    }
+
+    fn dropWatches(self) void {
+        const store = self.store() else { return }
+        var watches = col.NewVec<u32>()
+        self.change(fn(&record windowRecord) void capture(&watches) { watches = replace record.watches with col.NewVec<u32>() })
+        store.Unwatch(watches)
+    }
+
+    fn refreshSoon(self) void {
+        if !self.alive() return
+        const window = self.share()
+        const fresh = sit.AddTimeout(sit.PriorityDefault(), 250, fn() bool capture(window) {
+            window.change(fn(&record windowRecord) void { record.refreshing = 0 })
+            fibers.Start(fn() void capture(window) { window.reload() })
+            false
+        })
+        var before u32 = 0
+        self.change(fn(&record windowRecord) void capture(fresh, &before) { before = replace record.refreshing with fresh })
+        if before != 0 { discard sit.RemoveSource(before) }
+    }
+
+    /// What the window needs to be rebuilt on another device.
+    fn SaveMigration(self) sinty.Variant {
+        var data = sinty.NewVariantBuilder("a{sv}")
+        data.AddEntry("keyring", sinty.VariantText(self.currentPath()))
+        data.AddEntry("filter", sinty.VariantText(self.filter()))
+        data.AddEntry("query", sinty.VariantText(self.search.Text()))
+        data.AddEntry("item", sinty.VariantText(self.shownPath()))
+        data.End()
+    }
+
+    /// Puts back what SaveMigration kept, once the keyrings are read.
+    fn RestoreMigration(self, data sinty.Variant) void {
+        var loading = false
+        self.change(fn(&record windowRecord) void capture(data, &loading) {
+            loading = record.loading
+            if loading { record.restore = .Some(data.Copy()) }
+        })
+        if loading return
+        const window = self.share()
+        const kept = data.Copy()
+        fibers.Start(fn() void capture(window, $kept) { window.applyMigration(kept) })
+    }
+
+    fn applyMigration(self, data sinty.Variant) void {
+        if self.failed() return
+        const keyring = data.LookupText("keyring", "")
+        self.keyrings().Each(fn(index i32, known KeyringInfo) void capture(self, keyring) {
+            discard index
+            if text.Equal(known.Path, keyring) { self.setCurrent(keyring) }
+        })
+        const wanted = data.LookupText("filter", "all")
+        self.setFilter(if wanted == "logins" || wanted == "other" { wanted } else { "all" })
+        const typed = data.LookupText("query", "")
+        self.search.SetText(typed)
+        self.setQuery(gio.Utf8Casefold(gio.StrStrip(typed)))
+        self.closePanel()
+        self.reload()
+        const item = data.LookupText("item", "")
+        const found = self.entryAt(item) else { return }
+        self.showEntry(found)
+        self.selectRow(found.Path)
+    }
+
+    fn selectRow(self, path String) void {
+        var place = -1
+        self.change(fn(&record windowRecord) void capture(path, &place) {
+            var at = 0
+            while at < record.listed.Len() {
+                if text.Equal(record.listed.At(at), path) { place = at }
+                at += 1
+            }
+        })
+        if place < 0 return
+        const row = self.list.GetRowAtIndex(place) else { return }
+        self.list.SelectRow(row)
+    }
+
+    fn showError(self, message String) void {
+        if !self.alive() return
+        self.errorPage.SetDescription(i18n.Fill1(Tr("Singularity Keyring did not answer: %s"), message))
+        self.stack.SetVisibleChildName("error")
+        self.addBubble.SetVisible(false)
+        self.lockBubble.SetVisible(false)
+        self.moreBubble.SetVisible(false)
+        self.search.Root.SetVisible(false)
+        self.change(fn(&record windowRecord) void { record.failed = true })
+        self.syncActions()
+    }
+
+    fn installActions(self) void {
+        const window = self.share()
+        self.window.AddCommand("new", fn() void capture(window) { window.openEditor(.None) })
+        self.window.AddCommand("new-keyring", fn() void capture(window) { window.newKeyring() })
+        self.window.AddCommand("import", fn() void capture(window) { window.importCsv() })
+        self.window.AddCommand("export", fn() void capture(window) { window.exportCsv() })
+        self.window.AddCommand("lock", fn() void capture(window) { window.beginLock() })
+        self.window.AddCommand("unlock", fn() void capture(window) { window.beginLock() })
+        self.window.AddCommand("close", fn() void capture(window) { window.window.Window.Close() })
+        self.window.AddCommand("copy-username", fn() void capture(window) {
+            const entry = window.shown() else { return }
+            window.copyText(entry.Username(), false)
+        })
+        self.window.AddCommand("copy-password", fn() void capture(window) {
+            const entry = window.shown() else { return }
+            window.beginCopy(entry)
+        })
+        self.window.AddCommand("edit", fn() void capture(window) {
+            const entry = window.shown() else { return }
+            window.openEditor(.Some(entry))
+        })
+        self.window.AddCommand("delete", fn() void capture(window) {
+            const entry = window.shown() else { return }
+            window.confirmDelete(entry)
+        })
+        self.window.AddCommand("find", fn() void capture(window) { window.search.GrabFocusEntry() })
+        self.window.AddCommand("sidebar", fn() void capture(window) { window.window.SetSidebarVisible(!window.window.SidebarVisible()) })
+        self.window.AddChoiceCommand("filter", "all", fn(id String) void capture(window) { window.chooseFilter(id) })
+        self.syncActions()
+    }
+
+    fn chooseFilter(self, id String) void {
+        self.setFilter(id)
+        self.fillSidebar()
+        self.fillList()
+        self.syncActions()
+    }
+
+    fn syncActions(self) void {
+        const working = !self.failed()
+        const keyring = self.current()
+        const unlocked = working && self.unlocked()
+        const entry = self.shown()
+        const chosen = entry.IsSome()
+        const named = match entry {
+            Some(found): found.Username() != ""
+            None: false
+        }
+        self.window.EnableCommand("new", unlocked)
+        self.window.EnableCommand("new-keyring", working)
+        self.window.EnableCommand("import", working)
+        self.window.EnableCommand("export", unlocked)
+        self.window.EnableCommand("lock", unlocked)
+        self.window.EnableCommand("unlock", working && keyring.IsSome() && !unlocked)
+        self.window.EnableCommand("copy-username", unlocked && named)
+        self.window.EnableCommand("copy-password", unlocked && chosen)
+        self.window.EnableCommand("edit", unlocked && chosen)
+        self.window.EnableCommand("delete", unlocked && chosen)
+        self.window.EnableCommand("find", unlocked)
+        self.window.EnableCommand("filter", unlocked)
+        self.window.SetChoice("filter", self.filter())
+    }
+
+    fn reload(self) void {
+        const store = self.store() else { return }
+        const keyrings = store.Collections() else problem {
+            if self.alive() { self.showError(problem.Message) }
+            return
+        }
+        if !self.alive() return
+        const before = self.currentPath()
+        var pending Option<col.Vec<KeyringInfo>> = .Some(keyrings)
+        self.change(fn(&record windowRecord) void capture(before, &pending) {
+            match replace pending with .None {
+                Some(fresh): { record.keyrings = fresh }
+                None: {}
+            }
+            var chosen = ""
+            record.keyrings.Each(fn(index i32, keyring KeyringInfo) void capture(before, &chosen) {
+                if index == 0 || text.Equal(keyring.Path, before) { chosen = text.Copy(keyring.Path) }
+            })
+            record.current = chosen
+        })
+        self.readEntries(store)
+        if !self.alive() return
+        self.fillSidebar()
+        self.updateState()
+        self.fillList()
+        const shown = self.shown() else { return }
+        match self.entryAt(shown.Path) {
+            Some(again): self.beginShow(again)
+            None: self.closePanel()
+        }
+    }
+
+    fn readEntries(self, store Store) void {
+        var entries = col.NewVec<SecretEntry>()
+        const keyring = self.current()
+        match keyring {
+            Some(known): {
+                match store.Items(known) {
+                    Ok(items): { entries = items }
+                    Err(_): {}
+                }
+            }
+            None: {}
+        }
+        entries.Sort(fn(left SecretEntry, right SecretEntry) i32 {
+            gio.Utf8Collate(gio.Utf8Casefold(left.Title()), gio.Utf8Casefold(right.Title()))
+        })
+        var pending Option<col.Vec<SecretEntry>> = .Some(entries)
+        self.change(fn(&record windowRecord) void capture(&pending) {
+            match replace pending with .None {
+                Some(fresh): { record.entries = fresh }
+                None: {}
+            }
+        })
+    }
+
+    fn updateState(self) void {
+        const keyring = self.current()
+        const locked = !self.unlocked()
+        self.addBubble.SetVisible(!locked)
+        self.search.Root.SetVisible(!locked)
+        self.lockBubble.SetVisible(keyring.IsSome())
+        self.moreBubble.SetVisible(true)
+        self.lockBubble.SetIconName(if locked { "changes-allow-symbolic" } else { "changes-prevent-symbolic" })
+        self.lockBubble.SetTooltipText(if locked { Tr("Unlock (Ctrl+L)") } else { Tr("Lock (Ctrl+L)") })
+        match keyring {
+            Some(known): {
+                if locked {
+                    self.lockedPage.SetSubtitle(i18n.Fill1(Tr("\"%s\" is locked."), known.Label))
+                    self.stack.SetVisibleChildName("locked")
+                    self.closePanel()
+                } else {
+                    self.stack.SetVisibleChildName("items")
+                }
+            }
+            None: {
+                self.lockedPage.SetSubtitle(Tr("No keyring. Create one to store passwords."))
+                self.stack.SetVisibleChildName("locked")
+            }
+        }
+        self.syncActions()
+    }
+
+    fn count(self, filter String) i32 {
+        var found = 0
+        self.change(fn(&record windowRecord) void capture(filter, &found) {
+            record.entries.Each(fn(index i32, entry SecretEntry) void capture(filter, &found) {
+                discard index
+                if MatchesFilter(entry, filter) { found += 1 }
+            })
+        })
+        found
+    }
+
+    fn fillSidebar(self) void {
+        emptyBox(self.sidebarBox)
+        const window = self.share()
+        if self.unlocked() {
+            self.sidebarBox.Append(sinty.NewSidebarSectionLabel(Tr("Passwords")))
+            const filter = self.filter()
+            const icons = ["view-list-symbolic", "web-browser-symbolic", "application-x-executable-symbolic"]
+            const ids = filterIds()
+            var at = 0
+            for icon in icons {
+                const id = ids.At(at)
+                const row = countedRow(icon, filterLabel(id), self.count(id), text.Equal(filter, id))
+                discard row.Button.OnClicked(fn() void capture(window, $id) { window.chooseFilter(id) })
+                self.sidebarBox.Append(row.Button)
+                at += 1
+            }
+        }
+        self.sidebarBox.Append(sinty.NewSidebarSectionLabel(Tr("Keyrings")))
+        const current = self.currentPath()
+        self.keyrings().Each(fn(index i32, keyring KeyringInfo) void capture(window, current) {
+            discard index
+            window.addKeyringRow(keyring, text.Equal(keyring.Path, current))
+        })
+        const add = sinty.NewSidebarRow("list-add-symbolic", Tr("New Keyring"))
+        discard add.Button.OnClicked(fn() void capture(window) { window.newKeyring() })
+        self.sidebarBox.Append(add.Button)
+    }
+
+    fn addKeyringRow(self, keyring KeyringInfo, active bool) void {
+        const window = self.share()
+        const row = sinty.NewSidebarRow(if keyring.Locked { "changes-prevent-symbolic" } else { "dialog-password-symbolic" }, keyring.Label)
+        row.SetActive(active)
+        const path = text.Copy(keyring.Path)
+        discard row.Button.OnClicked(fn() void capture(window, $path) {
+            window.setCurrent(path)
+            window.setFilter("all")
+            fibers.Start(fn() void capture(window) { window.reloadItems() })
+        })
+        const button = row.Button
+        const known = keyring.Clone()
+        const right = sit.NewGestureClick()
+        right.SetButton(3)
+        discard right.OnPressed(fn(count i32, x f64, y f64) void capture(window, button, $known) {
+            discard count
+            discard x
+            discard y
+            window.keyringMenu(known, button)
+        })
+        button.AddController(right)
+        self.sidebarBox.Append(button)
+    }
+
+    fn reloadItems(self) void {
+        const store = self.store() else { return }
+        self.readEntries(store)
+        if !self.alive() return
+        self.closePanel()
+        self.fillSidebar()
+        self.updateState()
+        self.fillList()
+    }
+
+    fn fillList(self) void {
+        if !self.alive() return
+        const window = self.share()
+        sinty.NewListAnimator(self.list).Rebuild(fn() void capture(window) { window.fillRows() })
+    }
+
+    fn visibleEntries(self) col.Vec<SecretEntry> {
+        var found = col.NewVec<SecretEntry>()
+        self.change(fn(&record windowRecord) void capture(&found) {
+            record.listed = texts.NewList()
+            var at = 0
+            while at < record.entries.Len() {
+                const entry = col.At<SecretEntry>(record.entries, at)
+                at += 1
+                if !MatchesFilter(entry, record.filter) || !holdsQuery(entry, record.query) { continue }
+                record.listed.Append(text.Copy(entry.Path))
+                found.Push($entry)
+            }
+        })
+        found
+    }
+
+    fn fillRows(self) void {
+        self.list.RemoveAll()
+        const entries = self.visibleEntries()
+        const window = self.share()
+        entries.Each(fn(index i32, entry SecretEntry) void capture(window) {
+            discard index
+            window.addRow(entry)
+        })
+        const count = entries.Len()
+        const filter = self.filter()
+        const query = self.query()
+        self.title.SetLabel(filterLabel(filter))
+        const keyring = self.current()
+        const counted = i18n.Fill1(TrN("%d item", "%d items", count), format.I32(count))
+        self.subtitle.SetLabel(match keyring {
+            Some(known): known.Label + "  ·  " + counted
+            None: ""
+        })
+        const start = count == 0 && query == "" && filter == "all"
+        self.header.SetVisible(!start)
+        if start {
+            self.inner.SetVisibleChildName("start")
+            return
+        }
+        if count > 0 {
+            self.inner.SetVisibleChildName("list")
+            return
+        }
+        if query == "" {
+            self.inner.SetVisibleChildName("none")
+            return
+        }
+        self.emptyPage.SetDescription(i18n.Fill1(Tr("Nothing matches \"%s\"."), query))
+        self.inner.SetVisibleChildName("empty")
+    }
+
+    fn addRow(self, entry SecretEntry) void {
+        const window = self.share()
+        const site = entry.Site()
+        const title = entry.Title()
+        const row = sit.NewListBoxRow()
+        row.AddCssClass("pw-row")
+        const box = sit.NewBox(.Horizontal, 12)
+        box.Append(newAvatar(if site != "" { text.Copy(site) } else { text.Copy(title) }, 36))
+        const names = sit.NewBox(.Vertical, 2)
+        names.SetHexpand(true)
+        names.SetValign(.Center)
+        const heading = sit.NewLabel(title)
+        heading.SetXalign(0.0)
+        heading.SetEllipsize(.End)
+        heading.AddCssClass("heading")
+        names.Append(heading)
+        const detail = rowDetail(entry)
+        if detail != "" {
+            const second = sit.NewLabel(detail)
+            second.SetXalign(0.0)
+            second.SetEllipsize(.End)
+            second.AddCssClass("dim-label")
+            second.AddCssClass("caption")
+            names.Append(second)
+        }
+        box.Append(names)
+        const copy = flatButton("edit-copy-symbolic", Tr("Copy Password"))
+        copy.SetValign(.Center)
+        const known = entry.Clone()
+        discard copy.OnClicked(fn() void capture(window, $known) { window.beginCopy(known) })
+        box.Append(copy)
+        row.SetChild(sinty.WrapListRow(box).Widget)
+        sinty.SetListKey(row, entry.Path)
+        self.list.Append(row)
+    }
+
+    fn onRowSelected(self, row sit.ListBoxRow) void {
+        const path = sinty.ListKeyOf(row)
+        if path == "" || self.isShown(path) return
+        const entry = self.entryAt(path) else { return }
+        self.beginShow(entry)
+    }
+
+    fn closePanel(self) void {
+        self.revealer.SetRevealChild(false)
+        self.change(fn(&record windowRecord) void {
+            record.shown = .None
+            record.shownSecret = .None
+        })
+        self.list.UnselectAll()
+        self.syncActions()
+    }
+
+    fn beginShow(self, entry SecretEntry) void {
+        const window = self.share()
+        const known = entry.Clone()
+        fibers.Start(fn() void capture(window, $known) { window.showEntry(known) })
+    }
+
+    fn showEntry(self, entry SecretEntry) void {
+        const store = self.store() else { return }
+        self.change(fn(&record windowRecord) void capture(entry) { record.shown = .Some(entry.Clone()) })
+        const read = store.Secret(entry)
+        const secret = match read {
+            Ok(value): value + ""
+            Err(_): ""
+        }
+        if !self.alive() || !self.isShown(entry.Path) return
+        self.change(fn(&record windowRecord) void capture(secret) { record.shownSecret = .Some(text.Copy(secret)) })
+        self.fillPanel(entry, secret)
+        self.revealer.SetVisible(true)
+        self.revealer.SetRevealChild(true)
+        self.syncActions()
+    }
+
+    fn fillPanel(self, entry SecretEntry, secret String) void {
+        const site = entry.Site()
+        const title = entry.Title()
+        emptyBox(self.avatarBox)
+        self.avatarBox.Append(newAvatar(if site != "" { text.Copy(site) } else { text.Copy(title) }, 48))
+        self.detailTitle.SetLabel(title)
+        self.detailSub.SetLabel(if site != "" { text.Copy(site) } else { entry.Attribute("xdg:schema") })
+        const fields = self.panelFields
+        emptyBox(fields)
+        const user = entry.Username()
+        if user != "" { self.addField(Tr("Username"), user, false, false) }
+        self.addField(Tr("Password"), secret, true, false)
+        const strength = RatePassword(secret)
+        const level = StrengthLevel(strength)
+        const meter = sit.NewLevelBarForInterval(0.0, 4.0)
+        meter.SetValue(if secret != "" { f64.From(level) + 0.5 } else { f64.From(level) })
+        meter.AddCssClass("pw-meter")
+        meter.AddCssClass("level-" + format.I32(level))
+        fields.Append(meter)
+        fields.Append(smallLabel(if secret == "" { Tr("Empty password") } else { StrengthLabel(strength) }))
+        const address = entry.Url()
+        if address != "" { self.addField(Tr("Website"), address, false, true) }
+        const notes = entry.Notes()
+        if notes != "" { self.addField(Tr("Notes"), notes, false, false) }
+        addAttributes(fields, entry)
+        const created = shortDate(entry.Created)
+        const changed = shortDate(entry.Modified)
+        fields.Append(smallLabel(if changed != "" { i18n.Fill2(Tr("Created %s, changed %s"), created, changed) } else { "" }))
+    }
+
+    fn addField(self, title String, value String, secret bool, link bool) void {
+        const window = self.share()
+        const box = sit.NewBox(.Vertical, 4)
+        box.AddCssClass("pw-field")
+        const caption = sit.NewLabel(title)
+        caption.SetXalign(0.0)
+        caption.AddCssClass("caption")
+        caption.AddCssClass("dim-label")
+        box.Append(caption)
+        const row = sit.NewBox(.Horizontal, 4)
+        const shown = sit.NewLabel(if secret { maskOf(value) } else { value + "" })
+        shown.SetXalign(0.0)
+        shown.SetHexpand(true)
+        shown.SetWrap(!secret)
+        shown.SetWrapMode(.WordChar)
+        shown.SetSelectable(!secret)
+        if secret { shown.AddCssClass("pw-secret") }
+        row.Append(shown)
+        if secret { row.Append(revealButton(shown, value)) }
+        if link {
+            const visit = flatButton("web-browser-symbolic", Tr("Open Website"))
+            const target = if text.Contains(value, "://") { value + "" } else { "https://" + value }
+            discard visit.OnClicked(fn() void capture(window, $target) {
+                sit.NewUriLauncher(target).LaunchAsync(.Some(window.window.Window), .None,
+                    fn(launcher sit.UriLauncher, $result sit.UriLaunchResult) void { discard launcher.LaunchFinish($result) })
+            })
+            row.Append(visit)
+        }
+        const copy = flatButton("edit-copy-symbolic", Tr("Copy"))
+        const copied = text.Copy(value)
+        discard copy.OnClicked(fn() void capture(window, secret, $copied) { window.copyText(copied, secret) })
+        row.Append(copy)
+        box.Append(row)
+        self.panelFields.Append(box)
+    }
+
+    fn copyText(self, value String, secret bool) void {
+        const clipboard = self.window.Window.GetClipboard()
+        if !secret {
+            clipboard.SetText(value)
+            return
+        }
+        discard clipboard.SetContent(SecretContent(value))
+        const window = self.share()
+        const copied = text.Copy(value)
+        const fresh = sit.AddTimeoutSeconds(sit.PriorityDefault(), ClearSeconds(), fn() bool capture(window, clipboard, $copied) {
+            window.change(fn(&record windowRecord) void { record.clearClipboard = 0 })
+            const mine = text.Copy(copied)
+            clipboard.ReadText(fn(found String) void capture(clipboard, $mine) {
+                if text.Equal(found, mine) { clipboard.SetText("") }
+            })
+            false
+        })
+        var before u32 = 0
+        self.change(fn(&record windowRecord) void capture(fresh, &before) { before = replace record.clearClipboard with fresh })
+        if before != 0 { discard sit.RemoveSource(before) }
+        self.toast(Tr("Password copied. Clipboard clears in 30 seconds."))
+    }
+
+    fn toast(self, message String) void {
+        self.subtitle.SetLabel(message)
+        const window = self.share()
+        discard sit.AddTimeoutSeconds(sit.PriorityDefault(), 4, fn() bool capture(window) {
+            window.fillList()
+            false
+        })
+    }
+
+    fn beginCopy(self, entry SecretEntry) void {
+        const window = self.share()
+        const known = entry.Clone()
+        fibers.Start(fn() void capture(window, $known) {
+            const store = window.store() else { return }
+            match store.Secret(known) {
+                Ok(secret): { if window.alive() { window.copyText(secret, true) } }
+                Err(problem): window.showProblem(Tr("Can't Read the Password"), problem)
+            }
+        })
+    }
+
+    fn showProblem(self, title String, problem SecretError) void {
+        if !self.alive() return
+        ShowProblem(self.window.Window, title, problem.Message)
+    }
+
+    fn beginLock(self) void {
+        const window = self.share()
+        fibers.Start(fn() void capture(window) { window.toggleLock() })
+    }
+
+    fn toggleLock(self) void {
+        const keyring = self.current() else {
+            self.newKeyring()
+            return
+        }
+        const store = self.store() else { return }
+        const done = if keyring.Locked { store.Unlock(keyring) } else { store.Lock(keyring) }
+        match done {
+            Ok: {}
+            Err(problem): {
+                if problem.Kind != .Dismissed {
+                    self.showProblem(if keyring.Locked { Tr("Could Not Unlock") } else { Tr("Could Not Lock") }, problem)
+                }
+            }
+        }
+        self.reload()
+    }
+
+    fn keyringMenu(self, keyring KeyringInfo, anchor sit.Button) void {
+        const window = self.share()
+        const menu = sinty.NewContextMenu(anchor)
+        const path = text.Copy(keyring.Path)
+        menu.AddItem(if keyring.Locked { Tr("Unlock") } else { Tr("Lock") },
+            if keyring.Locked { "changes-allow-symbolic" } else { "changes-prevent-symbolic" },
+            fn() void capture(window, $path) {
+                window.setCurrent(path)
+                window.beginLock()
+            })
+        menu.AddSeparator()
+        const known = keyring.Clone()
+        menu.AddStyledItem(Tr("Delete Keyring"), "user-trash-symbolic", "destructive", fn() void capture(window, $known) {
+            window.confirmDeleteKeyring(known)
+        })
+        menu.Popup()
+    }
+
+    fn confirmDeleteKeyring(self, keyring KeyringInfo) void {
+        const dialog = sinty.NewConfirmDialog(
+            self.window.Window,
+            i18n.Fill1(Tr("Delete \"%s\"?"), keyring.Label),
+            "user-trash-symbolic",
+            Tr("Permanently deletes every password in this keyring. Apps that store passwords here will ask again."),
+            Tr("Delete"),
+            .Destructive
+        )
+        const window = self.share()
+        const known = keyring.Clone()
+        dialog.OnResponse(fn(response sinty.ConfirmResponse) void capture(window, $known) {
+            if response != .Primary return
+            const target = known.Clone()
+            fibers.Start(fn() void capture(window, $target) {
+                const store = window.store() else { return }
+                match store.DeleteCollection(target) {
+                    Ok: {}
+                    Err(problem): window.showProblem(Tr("Could Not Delete"), problem)
+                }
+                window.reload()
+            })
+        })
+        dialog.Present()
+    }
+
+    fn newKeyring(self) void {
+        const window = self.share()
+        const dialog = sinty.NewAppDialog(self.window.Window, Tr("New Keyring"), 400, true)
+        dialog.Window.SetDefaultSize(400, 240)
+        const box = sit.NewBox(.Vertical, 12)
+        box.SetMarginStart(18)
+        box.SetMarginEnd(18)
+        box.SetMarginBottom(16)
+        const group = sinty.NewPreferencesGroup("")
+        const name = sinty.NewEntryRow(Tr("Name"), "")
+        group.AddRow(name.Row)
+        box.Append(group.Root)
+        const create = sit.NewButtonWithLabel(Tr("Create"))
+        create.AddCssClass("suggested-action")
+        create.SetHalign(.End)
+        discard create.OnClicked(fn() void capture(window, dialog, name) {
+            const label = gio.StrStrip(name.Text())
+            if label == "" return
+            dialog.CloseDialog()
+            fibers.Start(fn() void capture(window, $label) { window.createKeyring(label) })
+        })
+        box.Append(create)
+        dialog.Content.Append(box)
+        dialog.OpenDialog()
+    }
+
+    fn createKeyring(self, label String) void {
+        const store = self.store() else { return }
+        match store.CreateCollection(label) {
+            Ok(keyring): {
+                if self.alive() { self.setCurrent(keyring.Path) }
+            }
+            Err(problem): self.showProblem(Tr("Can't Create the Keyring"), problem)
+        }
+        self.reload()
+    }
+
+    fn confirmDelete(self, entry SecretEntry) void {
+        const dialog = sinty.NewConfirmDialog(
+            self.window.Window,
+            i18n.Fill1(Tr("Delete \"%s\"?"), entry.Title()),
+            "user-trash-symbolic",
+            Tr("Permanently deletes the password."),
+            Tr("Delete"),
+            .Destructive
+        )
+        const window = self.share()
+        const known = entry.Clone()
+        dialog.OnResponse(fn(response sinty.ConfirmResponse) void capture(window, $known) {
+            if response != .Primary return
+            window.animateRemoval(known.Path)
+            const target = known.Clone()
+            fibers.Start(fn() void capture(window, $target) {
+                const store = window.store() else { return }
+                match store.Remove(target) {
+                    Ok: {
+                        if window.alive() { window.closePanel() }
+                    }
+                    Err(problem): window.showProblem(Tr("Could Not Delete"), problem)
+                }
+                window.reload()
+            })
+        })
+        dialog.Present()
+    }
+
+    fn animateRemoval(self, path String) void {
+        var at = 0
+        while true {
+            const row = self.list.GetRowAtIndex(at) else { return }
+            if text.Equal(sinty.ListKeyOf(row), path) {
+                sinty.NewListAnimator(self.list).Remove(row, fn() void {})
+                return
+            }
+            at += 1
+        }
+    }
+
+    fn openEditor(self, entry Option<SecretEntry>) void {
+        if !self.unlocked() return
+        var secret Option<String> = .None
+        match entry {
+            Some(known): {
+                if self.isShown(known.Path) {
+                    self.see(fn(record windowRecord) void capture(&secret) {
+                        secret = sinty.CloneOption<String>(record.shownSecret, fn(value String) String { text.Copy(value) })
+                    })
+                }
+            }
+            None: {}
+        }
+        OpenEditDialog(self.share(), entry, secret)
+    }
+
+    /// Saves what the edit dialog holds, over an item or as a new one.
+    fn SaveEntry(self, entry Option<SecretEntry>, label String, attributes col.Map<String>, secret String) void {
+        const window = self.share()
+        const target = match entry {
+            Some(found): found.Clone()
+            None: emptyEntry()
+        }
+        const fresh = entry.IsNone()
+        const name = text.Copy(label)
+        const kept = CopyAttributes(attributes)
+        const password = text.Copy(secret)
+        const keyring = self.current() else { return }
+        fibers.Start(fn() void capture(window, $target, fresh, $name, $kept, $password, $keyring) {
+            const store = window.store() else { return }
+            if fresh {
+                match store.Create(keyring, name, kept, password) {
+                    Ok(_): {}
+                    Err(problem): window.showProblem(Tr("Could Not Save"), problem)
+                }
+            } else {
+                match store.Update(target, name, kept, .Some(text.Copy(password))) {
+                    Ok: {}
+                    Err(problem): window.showProblem(Tr("Could Not Save"), problem)
+                }
+            }
+            window.reload()
+        })
+    }
+
+    fn showMoreMenu(self) void {
+        const window = self.share()
+        const menu = sinty.NewContextMenu(self.stack)
+        match self.moreBubble.ComputeBounds(self.stack) {
+            Some(bounds): {
+                menu.Popover.SetPointingTo(.Some(sit.Rectangle {
+                    X = wholeOf(bounds.X) Y = wholeOf(bounds.Y) Width = wholeOf(bounds.Width) Height = wholeOf(bounds.Height)
+                }))
+            }
+            None: {}
+        }
+        menu.AddItem(Tr("Import from CSV"), "document-open-symbolic", fn() void capture(window) { window.importCsv() })
+        if self.unlocked() {
+            menu.AddItem(Tr("Export to CSV"), "document-save-as-symbolic", fn() void capture(window) { window.exportCsv() })
+        }
+        menu.AddSeparator()
+        menu.AddItem(Tr("New Keyring"), "list-add-symbolic", fn() void capture(window) { window.newKeyring() })
+        menu.Popup()
+    }
+
+    fn importCsv(self) void {
+        const window = self.share()
+        const dialog = sit.NewFileDialog()
+        dialog.SetTitle(Tr("Import Passwords"))
+        const filter = sit.NewFileFilter()
+        filter.SetName(Tr("CSV Files"))
+        filter.AddSuffix("csv")
+        dialog.SetFilters([filter])
+        dialog.OpenAsync(.Some(self.window.Window), .None, fn(asked sit.FileDialog, $result sit.FileDialogResult) void capture(window) {
+            const file = asked.OpenFinish($result) else { return }
+            fibers.Start(fn() void capture(window, $file) { window.importFile(file) })
+        })
+    }
+
+    fn importFile(self, file String) void {
+        match self.importRecords(file) {
+            Ok(count): {
+                if !self.alive() return
+                self.reload()
+                self.toast(i18n.Fill1(TrN("%d password imported", "%d passwords imported", count), format.I32(count)))
+            }
+            Err(problem): {
+                if problem.Kind != .Dismissed { self.showProblem(Tr("Could Not Import"), problem) }
+            }
+        }
+    }
+
+    fn targetKeyring(self, store Store) Result<KeyringInfo, SecretError> {
+        const known = self.current()
+        const keyring = known else {
+            const made = store.CreateCollection(Tr("Login")) else problem { return .Err($problem) }
+            self.setCurrent(made.Path)
+            return .Ok(made)
+        }
+        if keyring.Locked {
+            store.Unlock(keyring) else problem { return .Err($problem) }
+        }
+        .Ok(keyring)
+    }
+
+    fn importRecords(self, file String) Result<i32, SecretError> {
+        const store = self.store() else { return .Err(secretError(.Unavailable, "")) }
+        const keyring = self.targetKeyring(store) else problem { return .Err($problem) }
+        const data = gio.FileGetContents(file) else problem { return .Err(secretError(.Failed, problem.Message)) }
+        const source = data.Text() else { return .Err(secretError(.Failed, "")) }
+        const records = ImportCsv(source) else problem { return .Err($problem) }
+        var at = 0
+        while at < records.Len() {
+            const record = col.At<CsvRecord>(records, at)
+            var attributes = col.NewMap<String>()
+            attributes.Set("xdg:schema", PasswordSchema())
+            if record.Url != "" { attributes.Set("url", WebOrigin(record.Url)) }
+            if record.Username != "" { attributes.Set("username", text.Copy(record.Username)) }
+            if record.Notes != "" { attributes.Set("notes", text.Copy(record.Notes)) }
+            const label = if record.Name != "" { record.Name + "" } else { record.Url + "" }
+            const answered = store.Create(keyring, label, attributes, record.Password) else problem { return .Err($problem) }
+            discard answered
+            at += 1
+        }
+        .Ok(at)
+    }
+
+    fn exportCsv(self) void {
+        const window = self.share()
+        const dialog = sinty.NewConfirmDialog(
+            self.window.Window,
+            Tr("Export Passwords?"),
+            "dialog-warning-symbolic",
+            Tr("The file stores passwords as plain text, readable by anyone who opens it."),
+            Tr("Export"),
+            .Destructive
+        )
+        dialog.OnResponse(fn(response sinty.ConfirmResponse) void capture(window) {
+            if response == .Primary { window.chooseExport() }
+        })
+        dialog.Present()
+    }
+
+    fn chooseExport(self) void {
+        const window = self.share()
+        const dialog = sit.NewFileDialog()
+        dialog.SetTitle(Tr("Export Passwords"))
+        dialog.SetInitialName("passwords.csv")
+        dialog.SaveAsync(.Some(self.window.Window), .None, fn(asked sit.FileDialog, $result sit.FileDialogResult) void capture(window) {
+            match asked.SaveFinish($result) {
+                Ok(file): {
+                    fibers.Start(fn() void capture(window, $file) { window.exportFile(file) })
+                }
+                Err(problem): {
+                    if !sit.DialogDismissed(problem) { window.showProblem(Tr("Could Not Export"), secretError(.Failed, sit.DialogErrorMessage(problem))) }
+                }
+            }
+        })
+    }
+
+    fn exportFile(self, file String) void {
+        match self.exportRecords(file) {
+            Ok(count): { if self.alive() { self.toast(i18n.Fill1(TrN("%d password exported", "%d passwords exported", count), format.I32(count))) } }
+            Err(problem): self.showProblem(Tr("Could Not Export"), problem)
+        }
+    }
+
+    fn exportRecords(self, file String) Result<i32, SecretError> {
+        const store = self.store() else { return .Err(secretError(.Unavailable, "")) }
+        const entries = self.entries()
+        var records = col.NewVec<CsvRecord>()
+        var at = 0
+        while at < entries.Len() {
+            const entry = col.At<SecretEntry>(entries, at)
+            const secret = store.Secret(entry) else problem { return .Err($problem) }
+            records.Push(CsvRecord {
+                Name = entry.Title() Url = entry.Url() Username = entry.Username() Password = secret Notes = entry.Notes()
+            })
+            at += 1
+        }
+        const written = gio.FileSetContentsFull(file, bytes.FromText(ExportCsv(records)), gio.FileSetContentsFlagsConsistent(), 384)
+        written else problem { return .Err(secretError(.Failed, problem.Message)) }
+        .Ok(at)
+    }
+
+    fn onKey(self, key u32, state u32) bool {
+        const control = (state & 4) != 0
+        if control && key == 102 {
+            self.search.GrabFocusEntry()
+            return true
+        }
+        if control && key == 110 && self.unlocked() {
+            self.openEditor(.None)
+            return true
+        }
+        if control && key == 108 {
+            self.beginLock()
+            return true
+        }
+        if key == 65307 && self.revealer.GetRevealChild() {
+            self.closePanel()
+            return true
+        }
+        false
+    }
+
+    fn forgetClipboard(self) void {
+        var waiting u32 = 0
+        self.change(fn(&record windowRecord) void capture(&waiting) { waiting = replace record.clearClipboard with 0 })
+        if waiting == 0 return
+        discard sit.RemoveSource(waiting)
+        self.window.Window.GetClipboard().SetText("")
+    }
+
+    fn forget(self) void {
+        self.dropWatches()
+        var refreshing u32 = 0
+        self.change(fn(&record windowRecord) void capture(&refreshing) { refreshing = replace record.refreshing with 0 })
+        if refreshing != 0 { discard sit.RemoveSource(refreshing) }
+        const key = format.U64(self.id)
+        windowRecords.Edit(fn(&table col.Map<windowRecord>) void capture(key) { discard table.Remove(key) })
+        const native = nativeKey(self.window.Window)
+        passwordsWindows.Edit(fn(&table col.Map<PasswordsWindow>) void capture(native) { discard table.Remove(native) })
+    }
+}
+
+@threadlocal
+var passwordsWindows col.Map<PasswordsWindow> = col.NewMap<PasswordsWindow>()
+
+/// Finds the main window behind a native one.
+fn FindPasswordsWindow(window sit.Window) Option<PasswordsWindow> {
+    const key = nativeKey(window)
+    passwordsWindows.Edit(fn(&table col.Map<PasswordsWindow>) Option<PasswordsWindow> capture(key) {
+        var found Option<PasswordsWindow> = .None
+        discard table.Visit(key, fn(known PasswordsWindow) void capture(&found) { found = .Some(known) })
+        found
+    })
+}
+
+fn wholeOf(value f64) i32 {
+    const whole = i32.From(value) else { 0 }
+    whole
+}
+
+fn emptyBox(box sit.Box) void {
+    while true {
+        const child = box.GetFirstChild() else { return }
+        box.Remove(child)
+    }
+}
+
+fn filterIds() texts.List { texts.Split("all logins other", 32) }
+
+fn filterLabel(id String) String {
+    if id == "logins" return Tr("Websites")
+    if id == "other" return Tr("Apps and Networks")
+    Tr("All Items")
+}
+
+/// Tells whether an item belongs to a filter of the sidebar.
+fn MatchesFilter(entry SecretEntry, filter String) bool {
+    if filter == "logins" return entry.IsLogin()
+    if filter == "other" return !entry.IsLogin()
+    true
+}
+
+fn holdsQuery(entry SecretEntry, query String) bool {
+    if query == "" return true
+    text.Contains(gio.Utf8Casefold(entry.Title() + " " + entry.Username() + " " + entry.Url() + " " + entry.Notes()), query)
+}
+
+fn rowDetail(entry SecretEntry) String {
+    const user = entry.Username()
+    if user != "" return user
+    const site = entry.Site()
+    if site != "" return site
+    text.Copy(entry.ItemType)
+}
+
+fn countedRow(icon String, label String, count i32, active bool) sinty.SidebarRow {
+    const row = sinty.NewSidebarRow(icon, label)
+    row.SetActive(active)
+    const number = sit.NewLabel(format.I32(count))
+    number.AddCssClass("dim-label")
+    number.AddCssClass("caption")
+    number.SetHexpand(true)
+    number.SetHalign(.End)
+    row.AddSuffix(number)
+    row
+}
+
+fn flatButton(icon String, tooltip String) sit.Button {
+    const button = sit.NewButtonFromIconName(icon)
+    button.AddCssClass("flat")
+    button.AddCssClass("circular")
+    button.SetTooltipText(tooltip)
+    button
+}
+
+fn smallLabel(value String) sit.Label {
+    const label = sit.NewLabel(value)
+    label.SetXalign(0.0)
+    label.AddCssClass("caption")
+    label.AddCssClass("dim-label")
+    label
+}
+
+fn maskOf(value String) String {
+    const length = splitLetters(value).Len()
+    if length >= 16 return "****************"
+    const shown = u64.From(length) else { 0 }
+    texts.Slice("****************", 0, shown)
+}
+
+fn revealButton(shown sit.Label, value String) sit.ToggleButton {
+    const eye = sit.NewToggleButton()
+    eye.SetIconName("view-reveal-symbolic")
+    eye.AddCssClass("flat")
+    eye.AddCssClass("circular")
+    eye.SetTooltipText(Tr("Show"))
+    const secret = text.Copy(value)
+    discard eye.OnToggled(fn() void capture(shown, eye, $secret) {
+        const active = eye.GetActive()
+        shown.SetLabel(if active { secret + "" } else { maskOf(secret) })
+        shown.SetSelectable(active)
+        eye.SetIconName(if active { "view-conceal-symbolic" } else { "view-reveal-symbolic" })
+        eye.SetTooltipText(if active { Tr("Hide") } else { Tr("Show") })
+    })
+    eye
+}
+
+fn shortDate(seconds u64) String {
+    if seconds == 0 return ""
+    const signed = i64.From(seconds) else { return "" }
+    const moment = gio.NewDateTimeFromUnixLocal(signed) else { return "" }
+    const written = moment.Format("%x") else { return "" }
+    written
+}
+
+fn addAttributes(fields sit.Box, entry SecretEntry) void {
+    var extra = col.NewMap<String>()
+    entry.Attributes.Each(fn(key String, value String) void capture(&extra) {
+        const usual = UserKeys().Contains(key) || UrlKeys().Contains(key) || key == "notes" || key == "xdg:schema"
+        if !usual && value != "" { extra.Set(key, text.Copy(value)) }
+    })
+    if extra.Len() == 0 return
+    const details = sit.NewExpander(Tr("Attributes"))
+    details.AddCssClass("pw-details")
+    const grid = sit.NewGrid()
+    grid.SetColumnSpacing(12)
+    grid.SetRowSpacing(4)
+    grid.SetMarginTop(6)
+    var row = 0
+    extra.Each(fn(key String, value String) void capture(grid, &row) {
+        const name = sit.NewLabel(key)
+        name.SetXalign(0.0)
+        name.AddCssClass("dim-label")
+        name.AddCssClass("caption")
+        const shown = sit.NewLabel(value)
+        shown.SetXalign(0.0)
+        shown.SetSelectable(true)
+        shown.SetWrap(true)
+        shown.SetWrapMode(.WordChar)
+        shown.SetHexpand(true)
+        shown.AddCssClass("caption")
+        grid.Attach(name, 0, row, 1, 1)
+        grid.Attach(shown, 1, row, 1, 1)
+        row += 1
+    })
+    details.SetChild(grid)
+    fields.Append(details)
+}
+
+fn initialOf(value String) String {
+    const letters = splitLetters(gio.StrStrip(value))
+    if letters.Len() == 0 return "?"
+    gio.Utf8Strup(col.TextAt(letters, 0))
+}
+
+fn colorOf(value String) u64 {
+    var hash u64 = 5381
+    var at u64 = 0
+    while at < text.ByteLen(value) {
+        const code = texts.ByteAt(value, at)
+        const signed = if code < 128 { code } else { code + 4294967040 }
+        hash = (hash * 33 + signed) % 4294967296
+        at += 1
+    }
+    hash % 8
+}
+
+fn newAvatar(value String, size i32) sit.Label {
+    const label = sit.NewLabel(initialOf(value))
+    label.AddCssClass("pw-avatar")
+    label.AddCssClass("pw-color-" + format.U64(colorOf(value)))
+    label.AddCssClass("pw-size-" + format.I32(size))
+    label.SetSizeRequest(size, size)
+    label.SetValign(.Center)
+    label
+}
+
+fn addCsvAction(page sinty.WelcomePage, window PasswordsWindow) void {
+    page.AddAction("text-csv", Tr("Import Passwords"), Tr("From a CSV file exported by a browser or a password manager"),
+        fn() void capture(window) { window.importCsv() })
+}
+
+fn addNewAction(page sinty.WelcomePage, window PasswordsWindow) void {
+    page.AddAction("dialog-password", Tr("Add a Password"), Tr("Save a login with a strong generated password"),
+        fn() void capture(window) { window.openEditor(.None) })
+}
+
+struct detailPanel {
+    root sit.Box
+    fields sit.Box
+    title sit.Label
+    subtitle sit.Label
+    avatar sit.Box
+    close sit.Button
+    change sit.Button
+    remove sit.Button
+}
+
+fn buildPanel() detailPanel {
+    const outer = sit.NewBox(.Vertical, 0)
+    outer.SetSizeRequest(360, -1)
+    outer.SetMarginEnd(16)
+    outer.SetMarginBottom(16)
+    sinty.ApplyViewEdge(outer)
+    const panel = sit.NewBox(.Vertical, 14)
+    panel.AddCssClass("pw-panel")
+    panel.SetVexpand(true)
+    const top = sit.NewBox(.Horizontal, 12)
+    const avatar = sit.NewBox(.Horizontal, 0)
+    avatar.SetSizeRequest(48, 48)
+    top.Append(avatar)
+    const names = sit.NewBox(.Vertical, 2)
+    names.SetHexpand(true)
+    names.SetValign(.Center)
+    const title = sit.NewLabel("")
+    title.SetXalign(0.0)
+    title.SetWrap(true)
+    title.AddCssClass("title-3")
+    const subtitle = sit.NewLabel("")
+    subtitle.SetXalign(0.0)
+    subtitle.SetEllipsize(.End)
+    subtitle.AddCssClass("dim-label")
+    names.Append(title)
+    names.Append(subtitle)
+    top.Append(names)
+    const close = flatButton("window-close-symbolic", Tr("Close"))
+    close.SetValign(.Start)
+    top.Append(close)
+    panel.Append(top)
+    const scroll = sit.NewScrolledWindow()
+    scroll.SetPolicy(.Never, .Automatic)
+    scroll.SetVexpand(true)
+    const fields = sit.NewBox(.Vertical, 12)
+    scroll.SetChild(fields)
+    panel.Append(scroll)
+    const buttons = sit.NewBox(.Horizontal, 8)
+    const change = sit.NewButtonWithLabel(Tr("Edit"))
+    change.SetHexpand(true)
+    const remove = sit.NewButtonWithLabel(Tr("Delete"))
+    remove.AddCssClass("destructive-action")
+    remove.SetHexpand(true)
+    buttons.Append(change)
+    buttons.Append(remove)
+    panel.Append(buttons)
+    outer.Append(panel)
+    detailPanel {
+        root = outer fields = fields title = title subtitle = subtitle avatar = avatar close = close change = change remove = remove
+    }
+}
+
+fn pillButton(label String) sit.Button {
+    const button = sit.NewButtonWithLabel(label)
+    button.AddCssClass("pill")
+    button.AddCssClass("suggested-action")
+    button.SetHalign(.Center)
+    button
+}
+
+/// Creates the main window and starts reading the keyrings.
+fn NewPasswordsWindow(host sinty.AppHost) PasswordsWindow {
+    const id = sinty.NewStateId()
+    windowRecords.Edit(fn(&table col.Map<windowRecord>) void capture(id) {
+        table.Set(format.U64(id), windowRecord {
+            store = .None watches = col.NewVec<u32>() keyrings = col.NewVec<KeyringInfo>() entries = col.NewVec<SecretEntry>()
+            listed = texts.NewList() current = "" filter = "all" query = "" shown = .None shownSecret = .None clearClipboard = 0
+            refreshing = 0 failed = false loading = true restore = .None
+        })
+    })
+    const app = host.NewWindow(Tr("Passwords"), 1080, 720)
+    const sidebar = sinty.NewAppSidebar(230)
+    const sidebarBox = sit.NewBox(.Vertical, 2)
+    sidebarBox.SetValign(.Start)
+    sidebar.Content.Append(sidebarBox)
+    app.SetSidebar(sidebar.Root)
+    app.SetSidebarVisible(true)
+
+    const search = app.AddBubbleSearch(Tr("Search Passwords"), fn(typed String) void capture(id) {
+        const window = passwordsWindowOf(id) else { return }
+        const query = gio.Utf8Casefold(gio.StrStrip(typed))
+        if query == window.query() return
+        window.setQuery(query)
+        window.fillList()
+    })
+    search.Entry().SetInputHints(sit.InputHintsNoSpellcheck())
+    const addBubble = app.AddBubbleIcon("list-add-symbolic", Tr("New Password (Ctrl+N)"), fn() void capture(id) {
+        const window = passwordsWindowOf(id) else { return }
+        window.openEditor(.None)
+    })
+    const lockBubble = app.AddBubbleIcon("changes-prevent-symbolic", Tr("Lock"), fn() void capture(id) {
+        const window = passwordsWindowOf(id) else { return }
+        window.beginLock()
+    })
+    const moreBubble = app.AddBubbleIcon("view-more-symbolic", Tr("More"), fn() void capture(id) {
+        const window = passwordsWindowOf(id) else { return }
+        window.showMoreMenu()
+    })
+
+    const stack = sit.NewStack()
+    stack.SetTransitionType(.Crossfade)
+    const lockedPage = sinty.NewWelcomePage(appId(), Tr("Passwords"), Tr("Stored in the Singularity keyring, encrypted with your login password."))
+    stack.AddNamed(lockedPage.Root, "locked")
+    const emptyPage = sinty.NewStatusPage("system-search", Tr("No Results"), "")
+    const clear = pillButton(Tr("Clear Search"))
+    discard clear.OnClicked(fn() void capture(search) { search.Clear() })
+    emptyPage.SetChild(.Some(clear.AsWidget()))
+    const nonePage = sinty.NewWelcomePage(appId(), Tr("Nothing Here Yet"), Tr("Empty category."))
+    nonePage.SetSection(true)
+    const startPage = sinty.NewWelcomePage(appId(), Tr("Passwords"), Tr("Logins stored encrypted in the Singularity keyring."))
+    const errorPage = sinty.NewStatusPage("dialog-error", Tr("The Keyring Is Not Available"), "")
+    const retry = pillButton(Tr("Try Again"))
+    errorPage.SetChild(.Some(retry.AsWidget()))
+    stack.AddNamed(errorPage.Root, "error")
+
+    const content = sit.NewBox(.Horizontal, 0)
+    const primary = sit.NewBox(.Vertical, 0)
+    primary.SetHexpand(true)
+    const header = sit.NewBox(.Vertical, 2)
+    header.SetMarginStart(24)
+    header.SetMarginEnd(24)
+    header.SetMarginTop(16)
+    header.SetMarginBottom(10)
+    sinty.ApplyViewEdge(header)
+    const title = sit.NewLabel("")
+    title.SetXalign(0.0)
+    title.AddCssClass("title-2")
+    const subtitle = sit.NewLabel("")
+    subtitle.SetXalign(0.0)
+    subtitle.AddCssClass("dim-label")
+    header.Append(title)
+    header.Append(subtitle)
+    primary.Append(header)
+
+    const inner = sit.NewStack()
+    const list = sit.NewListBox()
+    list.AddCssClass("pw-list")
+    list.SetSelectionMode(.Single)
+    const scroll = sit.NewScrolledWindow()
+    scroll.SetPolicy(.Never, .Automatic)
+    scroll.SetVexpand(true)
+    scroll.SetChild(list)
+    inner.AddNamed(scroll, "list")
+    inner.AddNamed(emptyPage.Root, "empty")
+    inner.AddNamed(nonePage.Root, "none")
+    inner.AddNamed(startPage.Root, "start")
+    inner.SetVexpand(true)
+    primary.Append(inner)
+    content.Append(primary)
+
+    const panel = buildPanel()
+    const revealer = sit.NewRevealer()
+    revealer.SetTransitionType(.SlideLeft)
+    revealer.SetChild(panel.root)
+    revealer.SetHexpand(false)
+    revealer.SetVisible(false)
+    discard revealer.OnChildRevealed(fn() void capture(revealer) {
+        if !revealer.GetRevealChild() && !revealer.GetChildRevealed() { revealer.SetVisible(false) }
+    })
+    content.Append(revealer)
+    stack.AddNamed(content, "items")
+    app.SetContent(stack)
+
+    const window = PasswordsWindow {
+        id = id host = host window = app sidebarBox = sidebarBox search = search addBubble = addBubble lockBubble = lockBubble
+        moreBubble = moreBubble stack = stack inner = inner lockedPage = lockedPage emptyPage = emptyPage errorPage = errorPage
+        header = header title = title subtitle = subtitle list = list revealer = revealer panelFields = panel.fields
+        detailTitle = panel.title detailSub = panel.subtitle avatarBox = panel.avatar
+    }
+    passwordsWindows.Edit(fn(&table col.Map<PasswordsWindow>) void capture(window) {
+        table.Set(nativeKey(window.window.Window), window)
+    })
+    lockedPage.AddAction("changes-prevent", Tr("Unlock"), Tr("Show the passwords in this keyring"), fn() void capture(window) { window.beginLock() })
+    addCsvAction(lockedPage, window)
+    addNewAction(nonePage, window)
+    addCsvAction(nonePage, window)
+    addNewAction(startPage, window)
+    addCsvAction(startPage, window)
+    discard retry.OnClicked(fn() void capture(window) {
+        window.change(fn(&record windowRecord) void { record.failed = false })
+        window.begin()
+    })
+    discard list.OnRowSelected(fn(row sit.ListBoxRow) void capture(window) { window.onRowSelected(row) })
+    discard panel.close.OnClicked(fn() void capture(window) { window.closePanel() })
+    discard panel.change.OnClicked(fn() void capture(window) {
+        const entry = window.shown() else { return }
+        window.openEditor(.Some(entry))
+    })
+    discard panel.remove.OnClicked(fn() void capture(window) {
+        const entry = window.shown() else { return }
+        window.confirmDelete(entry)
+    })
+    const keys = sit.NewEventControllerKey()
+    discard keys.OnKeyPressed(fn(key u32, code u32, state u32) bool capture(window) {
+        discard code
+        window.onKey(key, state)
+    })
+    app.Window.AddController(keys)
+    window.installActions()
+    discard app.Window.OnCloseRequest(fn() bool capture(window) {
+        window.forgetClipboard()
+        false
+    })
+    discard app.Window.OnDestroy(fn() void capture(window) { window.forget() })
+    window.begin()
+    window
+}
+
+fn passwordsWindowOf(id u64) Option<PasswordsWindow> {
+    passwordsWindows.Edit(fn(&table col.Map<PasswordsWindow>) Option<PasswordsWindow> capture(id) {
+        var found Option<PasswordsWindow> = .None
+        table.Each(fn(key String, known PasswordsWindow) void capture(id, &found) {
+            discard key
+            if known.id == id { found = .Some(known) }
+        })
+        found
+    })
+}
+
+fn nativeKey(window sit.Window) String {
+    const id = window.Id()
+    format.U32(id.Slot) + ":" + format.U32(id.Generation)
+}

@@ -1,6 +1,6 @@
-src/app.vala
-src/window.vala
-src/tools.vala
-src/secret.vala
-src/search.vala
-src/quick.vala
+legacy/src/app.vala
+legacy/src/window.vala
+legacy/src/tools.vala
+legacy/src/secret.vala
+legacy/src/search.vala
+legacy/src/quick.vala

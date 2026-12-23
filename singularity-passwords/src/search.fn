@@ -1,0 +1,264 @@
+package main
+
+import sinty
+import sinty.collections as col
+import sinty.fibers
+import sinty.i18n
+import sit.gio as gio
+import std.text
+import texts
+
+/// The seconds a copied password stays on the clipboard.
+fn ClearSeconds() u32 { 30 }
+
+fn lockedId() String { "locked" }
+
+fn cacheMicroseconds() i64 { 20000000 }
+
+struct searchState {
+    store Option<Store>
+    cache col.Vec<SecretEntry>
+    locked bool
+    cachedAt i64
+}
+
+@threadlocal
+var searching searchState = searchState { store = .None cache = col.NewVec<SecretEntry>() locked = false cachedAt = 0 }
+
+/// The words to look for, when the query starts with a word that asks for passwords.
+fn WantedWords(terms texts.List) Option<texts.List> {
+    if terms.Len() == 0 return .None
+    if !texts.Split("pw password passwords", 32).Contains(gio.Utf8Strdown(terms.At(0))) return .None
+    var words = texts.NewList()
+    var at = 1
+    while at < terms.Len() {
+        words.Append(gio.Utf8Casefold(terms.At(at)))
+        at += 1
+    }
+    .Some(words)
+}
+
+/// Tells whether a login holds every word.
+fn EntryMatches(entry SecretEntry, words texts.List) bool {
+    const hay = gio.Utf8Casefold(entry.Title() + " " + entry.Site() + " " + entry.Url() + " " + entry.Username())
+    var at = 0
+    while at < words.Len() {
+        if !text.Contains(hay, words.At(at)) return false
+        at += 1
+    }
+    true
+}
+
+fn searchStore() Option<Store> {
+    const known = searching.With(fn(state searchState) Option<Store> {
+        sinty.CloneOption<Store>(state.store, fn(store Store) Store { store.Clone() })
+    })
+    if known.IsSome() return known
+    const store = ConnectStore() else { return .None }
+    discard store.Watch(fn() void { searching.Edit(fn(&state searchState) void { state.cachedAt = 0 }) })
+    searching.Edit(fn(&state searchState) void capture(store) { state.store = .Some(store.Clone()) })
+    .Some(store)
+}
+
+struct openLogins {
+    entries col.Vec<SecretEntry>
+    locked bool
+}
+
+fn readLogins() openLogins {
+    var found = openLogins { entries = col.NewVec<SecretEntry>() locked = false }
+    const store = searchStore() else { return found }
+    const keyrings = store.Collections() else {
+        found.locked = true
+        return found
+    }
+    var at = 0
+    while at < keyrings.Len() {
+        const keyring = col.At<KeyringInfo>(keyrings, at)
+        at += 1
+        if keyring.Locked {
+            found.locked = true
+            continue
+        }
+        const items = store.Items(keyring) else {
+            found.locked = true
+            return found
+        }
+        items.Each(fn(index i32, entry SecretEntry) void capture(&found) {
+            discard index
+            if entry.IsLogin() { found.entries.Push(entry.Clone()) }
+        })
+    }
+    found
+}
+
+fn refreshSearch(force bool) void {
+    const cachedAt = searching.Edit(fn(&state searchState) i64 { state.cachedAt })
+    if !force && cachedAt != 0 && gio.GetMonotonicTime() - cachedAt < cacheMicroseconds() return
+    var read = readLogins()
+    read.entries.Sort(fn(left SecretEntry, right SecretEntry) i32 { gio.Utf8Collate(left.Title(), right.Title()) })
+    var pending Option<openLogins> = .Some(read)
+    searching.Edit(fn(&state searchState) void capture(&pending) {
+        const fresh = replace pending with .None
+        match fresh {
+            Some(logins): {
+                const openLogins { entries locked } = logins
+                state.cache = entries
+                state.locked = locked
+            }
+            None: {}
+        }
+        state.cachedAt = gio.GetMonotonicTime()
+    })
+}
+
+fn cachedLogin(path String) Option<SecretEntry> {
+    searching.Edit(fn(&state searchState) Option<SecretEntry> capture(path) {
+        var found Option<SecretEntry> = .None
+        state.cache.Each(fn(index i32, entry SecretEntry) void capture(path, &found) {
+            discard index
+            if found.IsNone() && text.Equal(entry.Path, path) { found = .Some(entry.Clone()) }
+        })
+        found
+    })
+}
+
+fn findLogin(path String) Option<SecretEntry> {
+    const known = cachedLogin(path)
+    if known.IsSome() return known
+    refreshSearch(true)
+    cachedLogin(path)
+}
+
+fn stillUnlocked(entry SecretEntry) bool {
+    const store = searchStore() else { return false }
+    const keyrings = store.Collections() else { return false }
+    var unlocked = false
+    keyrings.Each(fn(index i32, keyring KeyringInfo) void capture(entry, &unlocked) {
+        discard index
+        if text.Equal(keyring.Path, entry.Collection) { unlocked = !keyring.Locked }
+    })
+    unlocked
+}
+
+fn matchingIds(terms texts.List) texts.List {
+    var ids = texts.NewList()
+    const words = WantedWords(terms) else { return ids }
+    refreshSearch(false)
+    const locked = searching.Edit(fn(&state searchState) bool capture(words, &ids) {
+        state.cache.Each(fn(index i32, entry SecretEntry) void capture(words, &ids) {
+            discard index
+            if EntryMatches(entry, words) { ids.Append(text.Copy(entry.Path)) }
+        })
+        state.locked
+    })
+    if ids.Len() == 0 && locked { ids.Append(lockedId()) }
+    ids
+}
+
+fn addMeta(&metas sinty.SearchMetas, id String) void {
+    if text.Equal(id, lockedId()) {
+        metas.Add(sinty.SearchMeta {
+            Id = text.Copy(id) Name = Tr("Passwords Are Locked") Description = Tr("Open Passwords to unlock the keyring") Icon = "" Score = 0.0
+        })
+        return
+    }
+    const entry = findLogin(id) else { return }
+    const user = entry.Username()
+    const site = entry.Site()
+    const title = entry.Title()
+    var description = if user != "" { user + "" } else { site + "" }
+    if user != "" && site != "" && site != title { description = i18n.Fill2("%s, %s", user, site) }
+    var buttons = sinty.NewSearchActions()
+    if user != "" { buttons.Add("copy-username", Tr("Copy Username"), "avatar-default-symbolic") }
+    metas.AddWithActions(sinty.SearchMeta {
+        Id = text.Copy(id) Name = title Description = description Icon = "" Score = 0.0
+    }, &buttons)
+}
+
+fn answerMetas(call sinty.SearchCall) void {
+    var metas = sinty.NewSearchMetas()
+    var at = 0
+    while at < call.Ids.Len() {
+        addMeta(&metas, call.Ids.At(at))
+        at += 1
+    }
+    sinty.ReplySearchMetas(call, &metas)
+}
+
+fn copyLogin(host sinty.AppHost, call sinty.SearchCall) void {
+    const entry = if text.Equal(call.Id, lockedId()) { Option<SecretEntry>.None } else { findLogin(call.Id) }
+    const found = entry else {
+        showInstead(host, call)
+        return
+    }
+    if !stillUnlocked(found) {
+        showInstead(host, call)
+        return
+    }
+    const store = searchStore() else {
+        showInstead(host, call)
+        return
+    }
+    const password = store.Secret(found) else {
+        showInstead(host, call)
+        return
+    }
+    if password == "" {
+        sinty.ReplySearchDone(call)
+        return
+    }
+    sinty.ReplySearchCopy(call, password, true, ClearSeconds())
+}
+
+fn showInstead(host sinty.AppHost, call sinty.SearchCall) void {
+    ShowWindow(host)
+    sinty.ReplySearchDone(call)
+}
+
+fn copyUserName(call sinty.SearchCall) void {
+    if call.Action != "copy-username" {
+        sinty.ReplySearchDone(call)
+        return
+    }
+    const entry = findLogin(call.Id) else {
+        sinty.ReplySearchDone(call)
+        return
+    }
+    const user = entry.Username()
+    if user == "" {
+        sinty.ReplySearchDone(call)
+        return
+    }
+    sinty.ReplySearchCopy(call, user, false, 0)
+}
+
+/// Answers the desktop search.
+fn AnswerSearch(host sinty.AppHost, call sinty.SearchCall) void {
+    const kept = sinty.KeepSearchCall(call)
+    host.Hold()
+    fibers.Start(fn() void capture(host, $kept) {
+        answerCall(host, kept)
+        host.Release()
+    })
+}
+
+fn answerCall(host sinty.AppHost, call sinty.SearchCall) void {
+    if call.Method == "GetInitialResultSet" || call.Method == "GetSubsearchResultSet" {
+        sinty.ReplySearchResults(call, matchingIds(call.Terms))
+        return
+    }
+    if call.Method == "GetResultMetas" {
+        answerMetas(call)
+        return
+    }
+    if call.Method == "ActivateResult" {
+        copyLogin(host, call)
+        return
+    }
+    if call.Method == "ActivateAction" {
+        copyUserName(call)
+        return
+    }
+    showInstead(host, call)
+}
