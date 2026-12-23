@@ -8,6 +8,12 @@ import texts
 
 fn appId() String { "dev.sinty.passwords" }
 
+fn passwordsOptions() sinty.AppOptions {
+    var options = sinty.NewAppOptions("singularity-passwords")
+    options.Add("generate-password", "", Tr("Generate a new password to copy"), "")
+    options
+}
+
 fn emptyData() sinty.Variant {
     var data = sinty.NewVariantBuilder("a{sv}")
     data.End()
@@ -35,8 +41,9 @@ struct PasswordsApp implements sinty.AppState<PasswordsApp> {
     }
 
     fn CommandLine(&self, arguments texts.List, directory String) Option<sinty.StartupRequest> {
-        if arguments.Contains("--generate-password") { self.generatePending = true }
-        sinty.CommandLineRequest(arguments, directory)
+        const parsed = passwordsOptions().Parse(arguments) else { return .None }
+        if parsed.Has("generate-password") { self.generatePending = true }
+        sinty.CommandLineRequest(parsed.Rest, directory)
     }
 
     fn BuildPlan(&self, $request sinty.StartupRequest) sinty.StartupPlan<PasswordsApp> {
@@ -198,6 +205,10 @@ fn serveDock() void {
 
 fn main(args [String]) i32 {
     i18n.SetLocale(TextDomain(), i18n.ProgramLocaleDirectory())
+    match passwordsOptions().Settle(args) {
+        Some(status): { return status }
+        None: {}
+    }
     serveDock()
     sinty.RunApp<PasswordsApp>(appId(), "singularity-passwords", Tr("Passwords"), true, args, fn(host sinty.AppHost) PasswordsApp {
         PasswordsApp { host = host generatePending = false }

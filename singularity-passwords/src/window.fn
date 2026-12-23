@@ -953,8 +953,8 @@ struct PasswordsWindow {
         OpenEditDialog(self.share(), entry, secret)
     }
 
-    /// Saves what the edit dialog holds, over an item or as a new one.
-    fn SaveEntry(self, entry Option<SecretEntry>, label String, attributes col.Map<String>, secret String) void {
+    /// Saves what the edit dialog holds, over an item or as a new one; without a secret the item keeps the one it has.
+    fn SaveEntry(self, entry Option<SecretEntry>, label String, attributes col.Map<String>, secret Option<String>) void {
         const window = self.share()
         const target = match entry {
             Some(found): found.Clone()
@@ -963,17 +963,21 @@ struct PasswordsWindow {
         const fresh = entry.IsNone()
         const name = text.Copy(label)
         const kept = CopyAttributes(attributes)
-        const password = text.Copy(secret)
+        const password = sinty.CloneOption<String>(secret, fn(value String) String { text.Copy(value) })
         const keyring = self.current() else { return }
         fibers.Start(fn() void capture(window, $target, fresh, $name, $kept, $password, $keyring) {
             const store = window.store() else { return }
             if fresh {
-                match store.Create(keyring, name, kept, password) {
+                const chosen = match password {
+                    Some(known): text.Copy(known)
+                    None: ""
+                }
+                match store.Create(keyring, name, kept, chosen) {
                     Ok(_): {}
                     Err(problem): window.showProblem(Tr("Could Not Save"), problem)
                 }
             } else {
-                match store.Update(target, name, kept, .Some(text.Copy(password))) {
+                match store.Update(target, name, kept, password) {
                     Ok: {}
                     Err(problem): window.showProblem(Tr("Could Not Save"), problem)
                 }
@@ -1046,8 +1050,7 @@ struct PasswordsWindow {
         const store = self.store() else { return .Err(secretError(.Unavailable, "")) }
         const keyring = self.targetKeyring(store) else problem { return .Err($problem) }
         const data = gio.FileGetContents(file) else problem { return .Err(secretError(.Failed, problem.Message)) }
-        const source = data.Text() else { return .Err(secretError(.Failed, "")) }
-        const records = ImportCsv(source) else problem { return .Err($problem) }
+        const records = ImportCsv(TextOfBytes(data)) else problem { return .Err($problem) }
         var at = 0
         while at < records.Len() {
             const record = col.At<CsvRecord>(records, at)
@@ -1313,7 +1316,10 @@ fn addAttributes(fields sit.Box, entry SecretEntry) void {
 fn initialOf(value String) String {
     const letters = splitLetters(gio.StrStrip(value))
     if letters.Len() == 0 return "?"
-    gio.Utf8Strup(col.TextAt(letters, 0))
+    const first = col.TextAt(letters, 0)
+    const raised = gio.Utf8Strup(first)
+    if splitLetters(raised).Len() == 1 return raised
+    first
 }
 
 fn colorOf(value String) u64 {

@@ -90,6 +90,10 @@ test "web addresses are reduced to their origin" {
     expect(WebOrigin("https://GitHub.com:443/login?x=1") == "https://github.com")
     expect(WebOrigin("http://h.test:8080/a") == "http://h.test:8080")
     expect(WebOrigin("ssh://box") == "ssh://box")
+    expect(WebOrigin(" https://bücher.example/a ") == "https://xn--bcher-kva.example")
+    expect(WebOrigin("https://user@[2001:DB8::1]:8443/x") == "https://[2001:db8::1]:8443")
+    expect(WebOrigin("https://h.test/%zz") == "https://h.test/%zz")
+    expect(WebOrigin("https:///nohost") == "https:///nohost")
 }
 
 test "items show the site and the user they hold" {

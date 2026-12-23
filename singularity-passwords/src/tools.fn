@@ -5,7 +5,6 @@ import sinty.numeric as numeric
 import sit.gio as gio
 import std.bytes
 import std.format
-import std.parse
 import std.text
 import texts
 
@@ -328,88 +327,19 @@ fn ImportCsv(source String) Result<col.Vec<CsvRecord>, SecretError> {
     .Ok(records)
 }
 
-struct webAddress {
-    scheme String
-    host String
-    port i32
-}
-
-fn schemeEnd(address String) Option<u64> {
-    const colon = text.Find(address, ":") else { return .None }
-    if colon == 0 return .None
-    var at u64 = 0
-    while at < colon {
-        const code = texts.ByteAt(address, at)
-        const letter = (code >= 97 && code <= 122) || (code >= 65 && code <= 90)
-        const inner = at > 0 && ((code >= 48 && code <= 57) || code == 43 || code == 45 || code == 46)
-        if !letter && !inner return .None
-        at += 1
-    }
-    .Some(colon)
-}
-
-fn authorityEnd(address String, start u64) u64 {
-    var at = start
-    while at < text.ByteLen(address) {
-        const code = texts.ByteAt(address, at)
-        if code == 47 || code == 63 || code == 35 return at
-        at += 1
-    }
-    at
-}
-
-fn parseWebAddress(address String) Option<webAddress> {
-    const colon = schemeEnd(address) else { return .None }
-    const scheme = gio.Utf8Strdown(texts.Slice(address, 0, colon))
-    if texts.Slice(address, colon, colon + 3) != "://" return .None
-    var place = texts.Slice(address, colon + 3, authorityEnd(address, colon + 3))
-    const user = lastByte(place, 64)
-    match user {
-        Some(at): { place = texts.Slice(place, at + 1, text.ByteLen(place)) }
-        None: {}
-    }
-    var number = ""
-    var host = text.Copy(place)
-    if text.StartsWith(place, "[") {
-        const end = text.Find(place, "]") else { return .None }
-        host = texts.Slice(place, 1, end)
-        const rest = texts.Slice(place, end + 1, text.ByteLen(place))
-        if rest != "" && !text.StartsWith(rest, ":") return .None
-        number = texts.Slice(rest, 1, text.ByteLen(rest))
-    } else {
-        match lastByte(place, 58) {
-            Some(at): {
-                host = texts.Slice(place, 0, at)
-                number = texts.Slice(place, at + 1, text.ByteLen(place))
-            }
-            None: {}
-        }
-    }
-    if text.Contains(host, " ") return .None
-    if host == "" return .None
-    if number == "" return .Some(webAddress { scheme = scheme host = host port = -1 })
-    const port = parse.I32(number) else { return .None }
-    if port < 0 || port > 65535 return .None
-    .Some(webAddress { scheme = scheme host = host port = port })
-}
-
-fn lastByte(value String, wanted u64) Option<u64> {
-    var at = text.ByteLen(value)
-    while at > 0 {
-        at -= 1
-        if texts.ByteAt(value, at) == wanted return .Some(at)
-    }
-    .None
-}
-
 /// Reduces a web address to its scheme, host and unusual port; anything else stays as it is.
 fn WebOrigin(address String) String {
-    const found = parseWebAddress(gio.StrStrip(address)) else { return text.Copy(address) }
-    if found.scheme != "https" && found.scheme != "http" return text.Copy(address)
-    const host = gio.Utf8Strdown(if text.Contains(found.host, ":") { "[" + found.host + "]" } else { found.host + "" })
-    const usual = found.port < 0 || (found.scheme == "https" && found.port == 443) || (found.scheme == "http" && found.port == 80)
-    if usual return found.scheme + "://" + host
-    found.scheme + "://" + host + ":" + format.I32(found.port)
+    const found = gio.ParseUri(gio.StrStrip(address)) else { return text.Copy(address) }
+    if found.Scheme != "https" && found.Scheme != "http" return text.Copy(address)
+    const named = match found.Host {
+        Some(host): text.Copy(host)
+        None: ""
+    }
+    if named == "" return text.Copy(address)
+    const host = gio.Utf8Strdown(if text.Contains(named, ":") { "[" + named + "]" } else { named + "" })
+    const usual = found.Port < 0 || (found.Scheme == "https" && found.Port == 443) || (found.Scheme == "http" && found.Port == 80)
+    if usual return found.Scheme + "://" + host
+    found.Scheme + "://" + host + ":" + format.I32(found.Port)
 }
 
 fn csvField(value String) String {

@@ -106,8 +106,12 @@ fn OpenEditDialog(window PasswordsWindow, entry Option<SecretEntry>, secret Opti
     password.SetShowPeekIcon(true)
     password.SetHexpand(true)
     password.AddCssClass("pw-entry")
+    var before = ""
     match secret {
-        Some(value): password.SetText(value)
+        Some(value): {
+            password.SetText(value)
+            before = text.Copy(value)
+        }
         None: {}
     }
     passwordBox.Append(password)
@@ -175,7 +179,7 @@ fn OpenEditDialog(window PasswordsWindow, entry Option<SecretEntry>, secret Opti
     save.AddCssClass("suggested-action")
     bar.Append(cancel)
     bar.Append(save)
-    discard save.OnClicked(fn() void capture(window, dialog, name, site, user, password, notes, fresh, $base) {
+    discard save.OnClicked(fn() void capture(window, dialog, name, site, user, password, notes, fresh, $base, $before) {
         const address = gio.StrStrip(site.Text())
         const account = gio.StrStrip(user.Text())
         var label = gio.StrStrip(name.Text())
@@ -191,8 +195,10 @@ fn OpenEditDialog(window PasswordsWindow, entry Option<SecretEntry>, secret Opti
         const written = gio.StrStrip(sit.TextBufferText(notes.GetBuffer()))
         if written != "" { attributes.Set("notes", $written) } else { discard attributes.Remove("notes") }
         const value = password.GetText()
+        const kept = !fresh && text.Equal(value, before)
         dialog.CloseDialog()
-        window.SaveEntry(if fresh { Option<SecretEntry>.None } else { Option<SecretEntry>.Some(base.Clone()) }, label, attributes, value)
+        window.SaveEntry(if fresh { Option<SecretEntry>.None } else { Option<SecretEntry>.Some(base.Clone()) }, label, attributes,
+            if kept { Option<String>.None } else { Option<String>.Some(value + "") })
     })
     dialog.Content.Append(scroll)
     dialog.Content.Append(bar)
