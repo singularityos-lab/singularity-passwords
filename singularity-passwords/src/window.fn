@@ -47,9 +47,7 @@ struct PasswordsWindow {
     lockedPage sinty.WelcomePage
     emptyPage sinty.StatusPage
     errorPage sinty.StatusPage
-    header sit.Box
-    title sit.Label
-    subtitle sit.Label
+    heading sinty.ViewHeading
     list sit.ListBox
     revealer sit.Revealer
     panelFields sit.Box
@@ -72,9 +70,7 @@ struct PasswordsWindow {
             lockedPage = self.lockedPage
             emptyPage = self.emptyPage
             errorPage = self.errorPage
-            header = self.header
-            title = self.title
-            subtitle = self.subtitle
+            heading = self.heading
             list = self.list
             revealer = self.revealer
             panelFields = self.panelFields
@@ -577,15 +573,15 @@ struct PasswordsWindow {
         const count = entries.Len()
         const filter = self.filter()
         const query = self.query()
-        self.title.SetLabel(filterLabel(filter))
+        self.heading.Show(filterLabel(filter), true)
         const keyring = self.current()
         const counted = i18n.Fill1(TrN("%d item", "%d items", count), format.I32(count))
-        self.subtitle.SetLabel(match keyring {
+        self.heading.Subtitle.SetLabel(match keyring {
             Some(known): known.Label + "  ·  " + counted
             None: ""
         })
         const start = count == 0 && query == "" && filter == "all"
-        self.header.SetVisible(!start)
+        self.heading.Root.SetVisible(!start)
         if start {
             self.inner.SetVisibleChildName("start")
             return
@@ -767,7 +763,7 @@ struct PasswordsWindow {
     }
 
     fn toast(self, message String) void {
-        self.subtitle.SetLabel(message)
+        self.heading.Subtitle.SetLabel(message)
         const window = self.share()
         discard sit.AddTimeoutSeconds(sit.PriorityDefault(), 4, fn() bool capture(window) {
             window.fillList()
@@ -1475,21 +1471,8 @@ fn NewPasswordsWindow(host sinty.AppHost) PasswordsWindow {
     const content = sit.NewBox(.Horizontal, 0)
     const primary = sit.NewBox(.Vertical, 0)
     primary.SetHexpand(true)
-    const header = sit.NewBox(.Vertical, 2)
-    header.SetMarginStart(24)
-    header.SetMarginEnd(24)
-    header.SetMarginTop(16)
-    header.SetMarginBottom(10)
-    sinty.ApplyViewEdge(header)
-    const title = sit.NewLabel("")
-    title.SetXalign(0.0)
-    title.AddCssClass("title-2")
-    const subtitle = sit.NewLabel("")
-    subtitle.SetXalign(0.0)
-    subtitle.AddCssClass("dim-label")
-    header.Append(title)
-    header.Append(subtitle)
-    primary.Append(header)
+    const heading = sinty.NewViewHeading(app, 24)
+    primary.Append(heading.Root)
 
     const inner = sit.NewStack()
     const list = sit.NewListBox()
@@ -1523,7 +1506,7 @@ fn NewPasswordsWindow(host sinty.AppHost) PasswordsWindow {
     const window = PasswordsWindow {
         id = id host = host window = app sidebarBox = sidebarBox search = search addBubble = addBubble lockBubble = lockBubble
         moreBubble = moreBubble stack = stack inner = inner lockedPage = lockedPage emptyPage = emptyPage errorPage = errorPage
-        header = header title = title subtitle = subtitle list = list revealer = revealer panelFields = panel.fields
+        heading = heading list = list revealer = revealer panelFields = panel.fields
         detailTitle = panel.title detailSub = panel.subtitle avatarBox = panel.avatar
     }
     passwordsWindows.Edit(fn(&table col.Map<PasswordsWindow>) void capture(window) {
