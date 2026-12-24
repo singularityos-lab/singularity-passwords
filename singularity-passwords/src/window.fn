@@ -989,7 +989,7 @@ struct PasswordsWindow {
         match self.moreBubble.ComputeBounds(self.stack) {
             Some(bounds): {
                 menu.Popover.SetPointingTo(.Some(sit.Rectangle {
-                    X = wholeOf(bounds.X) Y = wholeOf(bounds.Y) Width = wholeOf(bounds.Width) Height = wholeOf(bounds.Height)
+                    X = sinty.TruncateToInt(bounds.X) Y = sinty.TruncateToInt(bounds.Y) Width = sinty.TruncateToInt(bounds.Width) Height = sinty.TruncateToInt(bounds.Height)
                 }))
             }
             None: {}
@@ -1174,11 +1174,6 @@ fn FindPasswordsWindow(window sit.Window) Option<PasswordsWindow> {
         discard table.Visit(key, fn(known PasswordsWindow) void capture(&found) { found = .Some(known) })
         found
     })
-}
-
-fn wholeOf(value f64) i32 {
-    const whole = i32.From(value) else { 0 }
-    whole
 }
 
 fn emptyBox(box sit.Box) void {
