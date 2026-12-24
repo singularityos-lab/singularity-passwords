@@ -118,3 +118,7 @@ configure_file(
 install_data('data/search-providers/dev.sinty.passwords.ini',
   install_dir: get_option('datadir') / 'singularity' / 'search-providers'
 )
+
+install_subdir('guide/C',
+  install_dir: get_option('datadir') / 'singularity' / 'help'
+)
