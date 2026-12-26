@@ -311,7 +311,7 @@ struct PasswordsWindow {
 
     fn showError(self, message String) void {
         if !self.alive() return
-        self.errorPage.SetDescription(i18n.Fill1(Tr("Singularity Keyring did not answer: %s"), message))
+        self.errorPage.SetDescription(i18n.Fill1(Tr("Sinty Keyring did not answer: %s"), message))
         self.stack.SetVisibleChildName("error")
         self.addBubble.SetVisible(false)
         self.lockBubble.SetVisible(false)
@@ -1454,7 +1454,7 @@ fn NewPasswordsWindow(host sinty.AppHost) PasswordsWindow {
 
     const stack = sit.NewStack()
     stack.SetTransitionType(.Crossfade)
-    const lockedPage = sinty.NewWelcomePage(appId(), Tr("Passwords"), Tr("Stored in the Singularity keyring, encrypted with your login password."))
+    const lockedPage = sinty.NewWelcomePage(appId(), Tr("Passwords"), Tr("Stored in the Sinty keyring, encrypted with your login password."))
     stack.AddNamed(lockedPage.Root, "locked")
     const emptyPage = sinty.NewStatusPage("system-search", Tr("No Results"), "")
     const clear = pillButton(Tr("Clear Search"))
@@ -1462,7 +1462,7 @@ fn NewPasswordsWindow(host sinty.AppHost) PasswordsWindow {
     emptyPage.SetChild(.Some(clear.AsWidget()))
     const nonePage = sinty.NewWelcomePage(appId(), Tr("Nothing Here Yet"), Tr("Empty category."))
     nonePage.SetSection(true)
-    const startPage = sinty.NewWelcomePage(appId(), Tr("Passwords"), Tr("Logins stored encrypted in the Singularity keyring."))
+    const startPage = sinty.NewWelcomePage(appId(), Tr("Passwords"), Tr("Logins stored encrypted in the Sinty keyring."))
     const errorPage = sinty.NewStatusPage("dialog-error", Tr("The Keyring Is Not Available"), "")
     const retry = pillButton(Tr("Try Again"))
     errorPage.SetChild(.Some(retry.AsWidget()))
