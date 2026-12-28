@@ -1173,6 +1173,7 @@ fn FindPasswordsWindow(window sit.Window) Option<PasswordsWindow> {
 }
 
 fn emptyBox(box sit.Box) void {
+    sit.ReleaseChildren(box)
     while true {
         const child = box.GetFirstChild() else { return }
         box.Remove(child)
