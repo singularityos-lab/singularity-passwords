@@ -1,0 +1,368 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: singularity-passwords\n"
+"Language: es\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#, c-format
+msgid "%d item"
+msgid_plural "%d items"
+msgstr[0] "%d elemento"
+msgstr[1] "%d elementos"
+
+#, c-format
+msgid "%d password exported"
+msgid_plural "%d passwords exported"
+msgstr[0] "%d contraseña exportada"
+msgstr[1] "%d contraseñas exportadas"
+
+#, c-format
+msgid "%d password imported"
+msgid_plural "%d passwords imported"
+msgstr[0] "%d contraseña importada"
+msgstr[1] "%d contraseñas importadas"
+
+msgid "Add a Password"
+msgstr "Añadir una contraseña"
+
+msgid "All Items"
+msgstr "Todos los elementos"
+
+msgid "Apps and Networks"
+msgstr "Aplicaciones y redes"
+
+msgid "Attributes"
+msgstr "Atributos"
+
+msgid "CSV Files"
+msgstr "Archivos CSV"
+
+msgid "Can't Create the Keyring"
+msgstr "No se puede crear el depósito de claves"
+
+msgid "Can't Read the Password"
+msgstr "No se puede leer la contraseña"
+
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgid "Cancelled"
+msgstr "Cancelado"
+
+msgid "Capital letters"
+msgstr "Letras mayúsculas"
+
+msgid "Clear Search"
+msgstr "Borrar búsqueda"
+
+msgid "Close"
+msgstr "Cerrar"
+
+msgid "Close Window"
+msgstr "Cerrar ventana"
+
+#, c-format
+msgid "Copied. Clipboard clears in %u seconds."
+msgstr "Copiada. El portapapeles se vacía en %u segundos."
+
+msgid "Copy"
+msgstr "Copiar"
+
+msgid "Copy Password"
+msgstr "Copiar contraseña"
+
+msgid "Copy Username"
+msgstr "Copiar nombre de usuario"
+
+msgid "Could Not Delete"
+msgstr "No se pudo eliminar"
+
+msgid "Could Not Export"
+msgstr "No se pudo exportar"
+
+msgid "Could Not Import"
+msgstr "No se pudo importar"
+
+msgid "Could Not Lock"
+msgstr "No se pudo bloquear"
+
+msgid "Could Not Save"
+msgstr "No se pudo guardar"
+
+msgid "Could Not Unlock"
+msgstr "No se pudo desbloquear"
+
+msgid "Create"
+msgstr "Crear"
+
+#, c-format
+msgid "Created %s, changed %s"
+msgstr "Creada %s, modificada %s"
+
+msgid "Delete"
+msgstr "Eliminar"
+
+msgid "Delete Keyring"
+msgstr "Eliminar depósito de claves"
+
+msgid "Delete Password…"
+msgstr "Eliminar contraseña…"
+
+#, c-format
+msgid "Delete \"%s\"?"
+msgstr "¿Eliminar \"%s\"?"
+
+msgid "Edit"
+msgstr "Editar"
+
+msgid "Edit Password"
+msgstr "Editar contraseña"
+
+msgid "Edit Password…"
+msgstr "Editar contraseña…"
+
+msgid "Empty category."
+msgstr "Categoría vacía."
+
+msgid "Empty password"
+msgstr "Contraseña vacía"
+
+msgid "Export"
+msgstr "Exportar"
+
+msgid "Export Passwords"
+msgstr "Exportar contraseñas"
+
+msgid "Export Passwords?"
+msgstr "¿Exportar las contraseñas?"
+
+msgid "Export to CSV"
+msgstr "Exportar a CSV"
+
+msgid "Export to CSV…"
+msgstr "Exportar a CSV…"
+
+msgid "Fair"
+msgstr "Aceptable"
+
+msgid "File"
+msgstr "Archivo"
+
+msgid "Find"
+msgstr "Buscar"
+
+msgid "From a CSV file exported by a browser or a password manager"
+msgstr "De un archivo CSV exportado por un navegador o un gestor de contraseñas"
+
+msgid "Generate"
+msgstr "Generar"
+
+msgid "Generate Again"
+msgstr "Generar otra vez"
+
+msgid "Generate Password"
+msgstr "Generar contraseña"
+
+msgid "Generate a new password to copy"
+msgstr "Generar una contraseña nueva para copiar"
+
+msgid "Hide"
+msgstr "Ocultar"
+
+msgid "Hide Password"
+msgstr "Ocultar contraseña"
+
+msgid "Import Passwords"
+msgstr "Importar contraseñas"
+
+msgid "Import from CSV"
+msgstr "Importar de CSV"
+
+msgid "Import from CSV…"
+msgstr "Importar de CSV…"
+
+msgid "Keyrings"
+msgstr "Depósitos de claves"
+
+msgid "Length"
+msgstr "Longitud"
+
+msgid "Lock"
+msgstr "Bloquear"
+
+msgid "Lock (Ctrl+L)"
+msgstr "Bloquear (Ctrl+L)"
+
+msgid "Lock Keyring"
+msgstr "Bloquear depósito de claves"
+
+msgid "Login"
+msgstr "Inicio de sesión"
+
+msgid "Logins stored encrypted in the Sinty keyring."
+msgstr "Inicios de sesión guardados y cifrados en el depósito de claves de Sinty."
+
+msgid "More"
+msgstr "Más"
+
+msgid "Name"
+msgstr "Nombre"
+
+msgid "New Keyring"
+msgstr "Depósito de claves nuevo"
+
+msgid "New Keyring…"
+msgstr "Depósito de claves nuevo…"
+
+msgid "New Password"
+msgstr "Contraseña nueva"
+
+msgid "New Password (Ctrl+N)"
+msgstr "Contraseña nueva (Ctrl+N)"
+
+msgid "New Password…"
+msgstr "Contraseña nueva…"
+
+msgid "No Results"
+msgstr "Sin resultados"
+
+msgid "No keyring. Create one to store passwords."
+msgstr "No hay ningún depósito de claves. Crea uno para guardar contraseñas."
+
+msgid "Notes"
+msgstr "Notas"
+
+msgid "Nothing Here Yet"
+msgstr "Aquí todavía no hay nada"
+
+#, c-format
+msgid "Nothing matches \"%s\"."
+msgstr "Nada coincide con \"%s\"."
+
+msgid "Numbers"
+msgstr "Números"
+
+msgid "Open Passwords to unlock the keyring"
+msgstr "Abre Contraseñas para desbloquear el depósito de claves"
+
+msgid "Open Website"
+msgstr "Abrir sitio web"
+
+msgid "Password"
+msgstr "Contraseña"
+
+msgid "Password copied. Clipboard clears in 30 seconds."
+msgstr "Contraseña copiada. El portapapeles se vacía en 30 segundos."
+
+msgid "Passwords"
+msgstr "Contraseñas"
+
+msgid "Passwords Are Locked"
+msgstr "Las contraseñas están bloqueadas"
+
+msgid "Permanently deletes every password in this keyring. Apps that store passwords here will ask again."
+msgstr "Elimina para siempre todas las contraseñas de este depósito. Las aplicaciones que las guardan aquí volverán a pedirlas."
+
+msgid "Permanently deletes the password."
+msgstr "Elimina la contraseña para siempre."
+
+msgid "Quit"
+msgstr "Salir"
+
+msgid "Random characters"
+msgstr "Caracteres aleatorios"
+
+msgid "Save"
+msgstr "Guardar"
+
+msgid "Save a login with a strong generated password"
+msgstr "Guarda un inicio de sesión con una contraseña fuerte generada"
+
+msgid "Search Passwords"
+msgstr "Buscar contraseñas"
+
+msgid "Settings"
+msgstr "Ajustes"
+
+msgid "Show"
+msgstr "Mostrar"
+
+msgid "Show Password"
+msgstr "Mostrar contraseña"
+
+msgid "Show Sidebar"
+msgstr "Mostrar barra lateral"
+
+msgid "Show the passwords in this keyring"
+msgstr "Mostrar las contraseñas de este depósito"
+
+#, c-format
+msgid "Sinty Keyring did not answer: %s"
+msgstr "El depósito de claves de Sinty no respondió: %s"
+
+msgid "Stored in the Sinty keyring, encrypted with your login password."
+msgstr "Guardadas en el depósito de claves de Sinty, cifradas con tu contraseña de inicio de sesión."
+
+msgid "Strong"
+msgstr "Fuerte"
+
+msgid "Symbols"
+msgstr "Símbolos"
+
+msgid "The Keyring Is Not Available"
+msgstr "El depósito de claves no está disponible"
+
+msgid "The file has no password column"
+msgstr "El archivo no tiene una columna de contraseñas"
+
+msgid "The file stores passwords as plain text, readable by anyone who opens it."
+msgstr "El archivo guarda las contraseñas como texto sin cifrar, legible para quien lo abra."
+
+msgid "Try Again"
+msgstr "Reintentar"
+
+msgid "Type"
+msgstr "Tipo"
+
+msgid "Unlock"
+msgstr "Desbloquear"
+
+msgid "Unlock (Ctrl+L)"
+msgstr "Desbloquear (Ctrl+L)"
+
+msgid "Unlock Keyring"
+msgstr "Desbloquear depósito de claves"
+
+msgid "Untitled"
+msgstr "Sin título"
+
+msgid "Username"
+msgstr "Nombre de usuario"
+
+msgid "Very strong"
+msgstr "Muy fuerte"
+
+msgid "Very weak"
+msgstr "Muy débil"
+
+msgid "View"
+msgstr "Ver"
+
+msgid "Weak"
+msgstr "Débil"
+
+msgid "Website"
+msgstr "Sitio web"
+
+msgid "Websites"
+msgstr "Sitios web"
+
+msgid "Words"
+msgstr "Palabras"
+
+#, c-format
+msgid "\"%s\" is locked."
+msgstr "\"%s\" está bloqueado."
